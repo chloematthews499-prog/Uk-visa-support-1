@@ -1,0 +1,85 @@
+{
+  "theme": "light",
+  "archetype": "Soft Utility & Trust (UK Visas Context)",
+  "colors": {
+    "background_gradient": {
+      "start": "#E0EAFF",
+      "end": "#F3F6FF"
+    },
+    "surface": "#FFFFFF",
+    "primary_text": "#0B1733",
+    "primary_cta": "#0B1733",
+    "accent_indigo": "#4F46E5",
+    "success_green": "#10B981",
+    "danger_red": "#EF4444",
+    "muted_text": "#6B7280",
+    "border_light": "#E5E7EB"
+  },
+  "typography": {
+    "font_family_heading": "Plus Jakarta Sans",
+    "font_family_body": "Plus Jakarta Sans",
+    "rules": {
+      "h1": "text-3xl font-bold tracking-tight text-[#0B1733]",
+      "h2": "text-2xl font-bold tracking-tight text-[#0B1733]",
+      "card_title": "text-lg font-bold text-[#0B1733]",
+      "metric_large": "text-4xl font-black text-[#4F46E5]",
+      "body": "text-base font-normal text-[#6B7280]",
+      "pill_text": "text-sm font-semibold"
+    }
+  },
+  "layout_and_spacing": {
+    "container_padding": "p-4 sm:p-6",
+    "card_spacing": "gap-4",
+    "section_spacing": "gap-8"
+  },
+  "components": {
+    "background": {
+      "instructions": "Use expo-linear-gradient to create a soft light-blue gradient background from #E0EAFF to #F3F6FF."
+    },
+    "cards": {
+      "style": "bg-white rounded-3xl shadow-sm border border-gray-100 p-5",
+      "instructions": "Ensure generous padding. Do not use sharp corners; follow the soft light theme instruction with rounded-3xl. Elements inside should have breathing room."
+    },
+    "navigation_tabs": {
+      "style": "Horizontal scrollable chip row",
+      "active_chip": "bg-[#0B1733] rounded-full px-5 py-2",
+      "active_chip_text": "text-white font-semibold",
+      "inactive_chip": "bg-[#E0EAFF] rounded-full px-5 py-2 opacity-80",
+      "inactive_chip_text": "text-[#0B1733] font-medium",
+      "instructions": "MUST use a ScrollView/FlatList horizontal showing Overview, Absence, Timeline, Documents, Reminders. DO NOT use a 2x3 grid."
+    },
+    "progress_bars": {
+      "container": "h-2.5 w-full bg-[#E0EAFF] rounded-full overflow-hidden",
+      "fill": "bg-[#4F46E5] h-full rounded-full"
+    },
+    "status_pills": {
+      "on_track_low_risk": "bg-[#10B981]/15 px-3 py-1 rounded-full",
+      "on_track_text": "text-[#059669] text-xs font-bold uppercase tracking-wider",
+      "urgent_risk": "bg-[#EF4444]/15 px-3 py-1 rounded-full",
+      "urgent_text": "text-[#EF4444] text-xs font-bold uppercase tracking-wider",
+      "active_badge": "bg-[#0B1733] px-3 py-1 rounded-full",
+      "active_badge_text": "text-white text-xs font-bold uppercase tracking-wider"
+    },
+    "buttons": {
+      "primary": "bg-[#0B1733] rounded-2xl py-4 flex items-center justify-center w-full",
+      "primary_text": "text-white font-bold text-lg"
+    }
+  },
+  "icons": {
+    "library": "lucide-react-native",
+    "instructions": "DO NOT use emojis anywhere. Always use lucide-react-native icons for visual indicators (e.g., Plane for travel, Clock for timeline, AlertCircle for urgent notifications)."
+  },
+  "testing": {
+    "attributes": "testID",
+    "instructions": "All interactive and key informational elements MUST include a 'testID' attribute (for React Native) or 'data-testid' (if rendered in web context). Use kebab-case formatting (e.g., testID='get-started-button', testID='visa-card-countdown')."
+  },
+  "instructions_to_main_agent": [
+    "Build out the React Native Expo app using the exact color hex codes provided.",
+    "Implement the soft blue gradient background across the main screens using expo-linear-gradient (start: #E0EAFF, end: #F3F6FF).",
+    "The Navigation Tabs MUST be a horizontally scrollable chip list. DO NOT implement a 2x3 grid layout.",
+    "Visa Countdown cards must be swipeable (e.g. using a horizontal FlatList with pagingEnabled or an external carousel package) to support multiple visas.",
+    "Apply 'testID' attributes strictly to all buttons, tabs, text inputs, and major visual metrics for automated testing.",
+    "Never use emojis. Strictly import from 'lucide-react-native'.",
+    "Ensure 'What You Need To Do Next' cards and urgent expiry alerts use the appropriate contrasting accent colours (indigo/blue for info, red for urgent)."
+  ]
+}
