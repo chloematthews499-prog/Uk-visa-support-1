@@ -1,0 +1,50 @@
+{
+  "summary": "Backend API testing for UK Visas complete. 24/24 pytest tests passed (100%). All endpoints from the review request behave as specified: auth (register/login/me) with JWT, visa CRUD + status (risk + progress + renewal window), trips CRUD with days_absent (inclusive), documents CRUD, stats/absence with ilr+citizenship on_track flags, stats/eligibility computing 5yr Skilled Worker and 3yr Global Talent ILR dates, stats/timeline returning ordered events including ilr_eligible and citizenship_eligible, reminders auto-deriving urgent/critical/info severities, premium gating returning 402 on /stats/export for non-premium, push registration returning 201 even with EMERGENT_PUSH_KEY=placeholder (relay 401 swallowed, device stored locally), Stripe webhook (dev mode unsigned) toggling is_premium True via checkout.session.completed and False via customer.subscription.deleted, and auth middleware returning 401 on all protected endpoints. Stripe checkout-session creation returns 400 in this pod because STRIPE_API_KEY=sk_test_emergent is not a real Stripe test key (Stripe responds 401 'Invalid API Key provided'); the backend correctly maps this to HTTP 400 via stripe.error.StripeError handling. The webhook path is the source of truth for premium toggling in tests and that works.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "POST /api/billing/create-checkout-session",
+        "issue": "STRIPE_API_KEY=sk_test_emergent in backend/.env is rejected by Stripe with 401 'Invalid API Key provided'. Backend correctly returns 400, but real Stripe checkout cannot be exercised end-to-end until a valid Stripe test secret key is provisioned. Webhook-based premium toggling still works because dev-mode webhook accepts unsigned JSON."
+      },
+      {
+        "endpoint": "POST /api/register-push",
+        "issue": "Emergent push relay returns 401 with placeholder key (expected). Backend swallows it and still returns 201 with locally stored device — behavior matches the spec. Just noting that real device delivery requires a deployed iOS/Android build with valid EMERGENT_PUSH_KEY."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/conftest.py",
+    "/app/backend/tests/test_uk_visas_api.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Replace STRIPE_API_KEY=sk_test_emergent in /app/backend/.env with a real Stripe test secret key (sk_test_...) if the in-pod Stripe-hosted checkout flow needs to be exercised end-to-end. Premium activation via webhook already works and is sufficient for premium-feature testing.",
+    "No backend code changes required — all spec endpoints behave as documented."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 828 lines — consider splitting into routers (auth/visas/trips/documents/stats/billing) for maintainability as features grow.",
+    "stripe.error.StripeError import path works on current stripe SDK; pin stripe version in requirements.txt to guard against future SDK reshuffles.",
+    "calculate_eligibility_dates uses 365.25 days per year — fine, but document this approximation in README/PRD for legal-adjacent calculations.",
+    "/api/billing/webhook accepts unsigned events when STRIPE_WEBHOOK_SECRET is unset — acceptable for dev, but ensure STRIPE_WEBHOOK_SECRET is set before production deploy or this becomes a security hole (any client can flip is_premium)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/conftest.py (new)",
+    "/app/backend/tests/test_uk_visas_api.py (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (24/24)",
+    "frontend": "skipped (backend-only request)"
+  },
+  "seed_data_creation": "Each test run registers one fresh user (qa+e2e+<uuid>@example.com / Password12345) plus transient visas/trips/documents that are deleted by the tests themselves. The user remains in MongoDB but is harmless; no production data touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend public URL is https://uk-status.preview.emergentagent.com. Run pytest from /app: `python -m pytest backend/tests/ -v`. All endpoints behave correctly. The Stripe checkout endpoint returns 400 because the in-pod STRIPE_API_KEY is a placeholder; if the main agent provisions a real sk_test_... key, that test will return 200. The webhook toggling premium (and unlocking /api/stats/export 200) already passes end-to-end and is the canonical premium-activation path in tests.",
+  "rca_of_issue": "No outstanding bugs. Only environment-level observation: STRIPE_API_KEY=sk_test_emergent is not a valid live Stripe key; Stripe rejects it with 401 which FastAPI surfaces as HTTP 400 from the create-checkout-session endpoint. Mitigation: set a valid Stripe test secret key in backend/.env and restart backend."
+}

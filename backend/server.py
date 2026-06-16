@@ -1,60 +1,806 @@
-from fastapi import FastAPI, APIRouter
+"""UK Visas backend - immigration tracking app."""
+import os
+import logging
+import uuid
+from pathlib import Path
+from datetime import datetime, timezone, timedelta, date
+from typing import List, Optional, Literal
+
+import httpx
+import jwt
+import bcrypt
+import stripe
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Header
+from fastapi.security import OAuth2PasswordBearer
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
-from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
-import uuid
-from datetime import datetime
-
+from pydantic import BaseModel, Field, EmailStr
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / ".env")
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+# Config
+MONGO_URL = os.environ["MONGO_URL"]
+DB_NAME = os.environ["DB_NAME"]
+JWT_SECRET = os.environ["JWT_SECRET"]
+JWT_ALGORITHM = os.environ.get("JWT_ALGORITHM", "HS256")
+JWT_EXPIRES_HOURS = int(os.environ.get("JWT_EXPIRES_HOURS", "720"))
+EMERGENT_PUSH_KEY = os.environ.get("EMERGENT_PUSH_KEY", "placeholder")
+PUSH_BASE_URL = "https://integrations.emergentagent.com"
+STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY", "")
+PREMIUM_PRICE_AMOUNT = float(os.environ.get("PREMIUM_PRICE_AMOUNT", "4.99"))
+PREMIUM_PRICE_CURRENCY = os.environ.get("PREMIUM_PRICE_CURRENCY", "gbp")
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://uk-status.preview.emergentagent.com")
 
-# Create the main app without a prefix
-app = FastAPI()
+stripe.api_key = STRIPE_API_KEY
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+# DB
+client = AsyncIOMotorClient(MONGO_URL)
+db = client[DB_NAME]
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+logger = logging.getLogger("uk_visas")
+
+_push_client = httpx.AsyncClient(
+    base_url=PUSH_BASE_URL,
+    headers={"X-Push-Key": EMERGENT_PUSH_KEY},
+    timeout=10.0,
+)
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc)
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
+def hash_password(plain: str) -> str:
+    return bcrypt.hashpw(plain.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+def verify_password(plain: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    except Exception:
+        return False
+
+
+def create_access_token(user_id: str) -> str:
+    payload = {
+        "sub": user_id,
+        "exp": now_utc() + timedelta(hours=JWT_EXPIRES_HOURS),
+        "iat": now_utc(),
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def parse_date(s: str) -> date:
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).date() if "T" in s else date.fromisoformat(s)
+
+
+# Models
+VisaType = Literal["skilled_worker", "spouse", "graduate", "global_talent", "student", "other"]
+
+
+class UserRegister(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8)
+    name: Optional[str] = None
+
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class UserPublic(BaseModel):
+    id: str
+    email: EmailStr
+    name: Optional[str] = None
+    is_premium: bool = False
+    created_at: datetime
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserPublic
+
+
+class VisaCreate(BaseModel):
+    visa_type: VisaType
+    visa_name: Optional[str] = None
+    start_date: str
+    expiry_date: str
+    visa_number: Optional[str] = None
+    notes: Optional[str] = None
+    is_active: bool = True
+
+
+class VisaUpdate(BaseModel):
+    visa_type: Optional[VisaType] = None
+    visa_name: Optional[str] = None
+    start_date: Optional[str] = None
+    expiry_date: Optional[str] = None
+    visa_number: Optional[str] = None
+    notes: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class VisaPublic(BaseModel):
+    id: str
+    visa_type: VisaType
+    visa_name: Optional[str] = None
+    start_date: str
+    expiry_date: str
+    visa_number: Optional[str] = None
+    notes: Optional[str] = None
+    is_active: bool
+    created_at: datetime
+
+
+class TripCreate(BaseModel):
+    country: str
+    departure_date: str
+    return_date: Optional[str] = None
+    reason: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class TripUpdate(BaseModel):
+    country: Optional[str] = None
+    departure_date: Optional[str] = None
+    return_date: Optional[str] = None
+    reason: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class TripPublic(BaseModel):
+    id: str
+    country: str
+    departure_date: str
+    return_date: Optional[str] = None
+    days_absent: int
+    reason: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: datetime
+
+
+class DocumentCreate(BaseModel):
+    name: str
+    doc_type: str
+    file_base64: Optional[str] = None
+    notes: Optional[str] = None
+    expiry_date: Optional[str] = None
+
+
+class DocumentPublic(BaseModel):
+    id: str
+    name: str
+    doc_type: str
+    file_base64: Optional[str] = None
+    notes: Optional[str] = None
+    expiry_date: Optional[str] = None
+    created_at: datetime
+
+
+class RegisterPushBody(BaseModel):
+    platform: str
+    device_token: str
+
+
+class CheckoutSessionResponse(BaseModel):
+    checkout_url: str
+    session_id: str
+
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
+
+
+async def get_current_user(token: Optional[str] = Depends(oauth2_scheme)) -> dict:
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        user_id = payload.get("sub")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    return user
+
+
+ILR_REQUIRED_YEARS = {
+    "skilled_worker": 5,
+    "spouse": 5,
+    "graduate": 0,
+    "global_talent": 3,
+    "student": 0,
+    "other": 5,
+}
+
+ILR_MAX_DAYS_PER_YEAR = 180
+CITIZENSHIP_MAX_DAYS_12_MONTHS = 90
+CITIZENSHIP_MAX_DAYS_5_YEARS = 450
+
+
+def trip_overlap_days(dep: date, ret: Optional[date], window_start: date, window_end: date) -> int:
+    if ret is None:
+        ret = date.today()
+    start = max(dep, window_start)
+    end = min(ret, window_end)
+    if end < start:
+        return 0
+    return (end - start).days + 1
+
+
+async def calculate_absence_stats(user_id: str) -> dict:
+    today = date.today()
+    year_ago = today - timedelta(days=365)
+    five_years_ago = today - timedelta(days=365 * 5)
+
+    cur = db.trips.find({"user_id": user_id}, {"_id": 0})
+    trips = await cur.to_list(length=1000)
+
+    last_12 = 0
+    last_5y = 0
+    total = 0
+    for t in trips:
+        dep = parse_date(t["departure_date"])
+        ret = parse_date(t["return_date"]) if t.get("return_date") else None
+        total += trip_overlap_days(dep, ret, date(1900, 1, 1), today)
+        last_12 += trip_overlap_days(dep, ret, year_ago, today)
+        last_5y += trip_overlap_days(dep, ret, five_years_ago, today)
+
+    return {
+        "total_days_absent": total,
+        "last_12_months_days": last_12,
+        "last_5_years_days": last_5y,
+        "ilr": {
+            "max_per_year": ILR_MAX_DAYS_PER_YEAR,
+            "used": last_12,
+            "remaining": max(0, ILR_MAX_DAYS_PER_YEAR - last_12),
+            "on_track": last_12 <= ILR_MAX_DAYS_PER_YEAR,
+        },
+        "citizenship": {
+            "max_12_months": CITIZENSHIP_MAX_DAYS_12_MONTHS,
+            "used_12_months": last_12,
+            "remaining_12_months": max(0, CITIZENSHIP_MAX_DAYS_12_MONTHS - last_12),
+            "max_5_years": CITIZENSHIP_MAX_DAYS_5_YEARS,
+            "used_5_years": last_5y,
+            "remaining_5_years": max(0, CITIZENSHIP_MAX_DAYS_5_YEARS - last_5y),
+            "on_track": last_12 <= CITIZENSHIP_MAX_DAYS_12_MONTHS
+            and last_5y <= CITIZENSHIP_MAX_DAYS_5_YEARS,
+        },
+    }
+
+
+async def calculate_eligibility_dates(user_id: str) -> dict:
+    cur = db.visas.find({"user_id": user_id}, {"_id": 0}).sort("start_date", 1)
+    visas = await cur.to_list(length=100)
+    if not visas:
+        return {"has_visa": False}
+
+    earliest_start = min(parse_date(v["start_date"]) for v in visas)
+    active = next((v for v in visas if v.get("is_active")), visas[-1])
+    active_type = active["visa_type"]
+    ilr_years = ILR_REQUIRED_YEARS.get(active_type, 5)
+    ilr_date = earliest_start + timedelta(days=int(365.25 * ilr_years)) if ilr_years > 0 else None
+    citizenship_date = ilr_date + timedelta(days=int(365.25 * 1)) if ilr_date else None
+    today = date.today()
+    return {
+        "has_visa": True,
+        "active_visa_type": active_type,
+        "ilr_required_years": ilr_years,
+        "uk_residence_start": earliest_start.isoformat(),
+        "ilr_eligible_date": ilr_date.isoformat() if ilr_date else None,
+        "ilr_days_remaining": (ilr_date - today).days if ilr_date else None,
+        "citizenship_eligible_date": citizenship_date.isoformat() if citizenship_date else None,
+        "citizenship_days_remaining": (citizenship_date - today).days if citizenship_date else None,
+    }
+
+
+def visa_status(visa: dict) -> dict:
+    today = date.today()
+    expiry = parse_date(visa["expiry_date"])
+    start = parse_date(visa["start_date"])
+    days_remaining = (expiry - today).days
+    total_days = (expiry - start).days
+    elapsed = (today - start).days
+    progress = max(0.0, min(1.0, elapsed / total_days)) if total_days > 0 else 0.0
+    renewal_window_opens = expiry - timedelta(days=90)
+    renewal_window_open = today >= renewal_window_opens
+    renewal_days_until_open = (renewal_window_opens - today).days
+
+    if days_remaining < 0:
+        risk, risk_label = "expired", "URGENT: Visa Expired"
+    elif days_remaining < 30:
+        risk, risk_label = "critical", "Critical - Renew Now"
+    elif days_remaining < 90:
+        risk, risk_label = "high", "Renewal Window Open"
+    elif days_remaining < 180:
+        risk, risk_label = "medium", "Plan Renewal"
+    else:
+        risk, risk_label = "low", "Low Risk - No Action Needed"
+
+    return {
+        "days_remaining": days_remaining,
+        "progress": round(progress, 4),
+        "renewal_window_opens": renewal_window_opens.isoformat(),
+        "renewal_window_open": renewal_window_open,
+        "renewal_days_until_open": max(0, renewal_days_until_open),
+        "risk": risk,
+        "risk_label": risk_label,
+        "is_expired": days_remaining < 0,
+    }
+
+
+# App + routers
+app = FastAPI(title="UK Visas API")
+api = APIRouter(prefix="/api")
+
+
+@api.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"name": "UK Visas API", "status": "ok"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
+@api.get("/config")
+async def config():
+    return {
+        "premium_price_amount": PREMIUM_PRICE_AMOUNT,
+        "premium_price_currency": PREMIUM_PRICE_CURRENCY,
+    }
 
-# Include the router in the main app
-app.include_router(api_router)
 
+# Auth
+@api.post("/auth/register", response_model=AuthResponse)
+async def register(body: UserRegister):
+    existing = await db.users.find_one({"email": body.email.lower()})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    user_id = str(uuid.uuid4())
+    doc = {
+        "id": user_id,
+        "email": body.email.lower(),
+        "name": body.name,
+        "password_hash": hash_password(body.password),
+        "is_premium": False,
+        "stripe_customer_id": None,
+        "subscription_status": None,
+        "created_at": now_utc(),
+    }
+    await db.users.insert_one(doc)
+    token = create_access_token(user_id)
+    return AuthResponse(
+        access_token=token,
+        user=UserPublic(id=user_id, email=doc["email"], name=doc["name"], is_premium=False, created_at=doc["created_at"]),
+    )
+
+
+@api.post("/auth/login", response_model=AuthResponse)
+async def login(body: UserLogin):
+    user = await db.users.find_one({"email": body.email.lower()})
+    if not user or not verify_password(body.password, user["password_hash"]):
+        raise HTTPException(status_code=400, detail="Incorrect email or password")
+    token = create_access_token(user["id"])
+    return AuthResponse(
+        access_token=token,
+        user=UserPublic(
+            id=user["id"],
+            email=user["email"],
+            name=user.get("name"),
+            is_premium=user.get("is_premium", False),
+            created_at=user["created_at"],
+        ),
+    )
+
+
+@api.get("/auth/me", response_model=UserPublic)
+async def me(user: dict = Depends(get_current_user)):
+    return UserPublic(
+        id=user["id"],
+        email=user["email"],
+        name=user.get("name"),
+        is_premium=user.get("is_premium", False),
+        created_at=user["created_at"],
+    )
+
+
+# Visas
+@api.get("/visas", response_model=List[VisaPublic])
+async def list_visas(user: dict = Depends(get_current_user)):
+    cur = db.visas.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("created_at", -1)
+    return await cur.to_list(length=100)
+
+
+@api.post("/visas", response_model=VisaPublic)
+async def create_visa(body: VisaCreate, user: dict = Depends(get_current_user)):
+    if body.is_active:
+        await db.visas.update_many({"user_id": user["id"]}, {"$set": {"is_active": False}})
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        **body.model_dump(),
+        "created_at": now_utc(),
+    }
+    await db.visas.insert_one(doc)
+    return await db.visas.find_one({"id": doc["id"]}, {"_id": 0, "user_id": 0})
+
+
+@api.patch("/visas/{visa_id}", response_model=VisaPublic)
+async def update_visa(visa_id: str, body: VisaUpdate, user: dict = Depends(get_current_user)):
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    if updates.get("is_active") is True:
+        await db.visas.update_many({"user_id": user["id"]}, {"$set": {"is_active": False}})
+    res = await db.visas.update_one({"id": visa_id, "user_id": user["id"]}, {"$set": updates})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Visa not found")
+    return await db.visas.find_one({"id": visa_id}, {"_id": 0, "user_id": 0})
+
+
+@api.delete("/visas/{visa_id}")
+async def delete_visa(visa_id: str, user: dict = Depends(get_current_user)):
+    res = await db.visas.delete_one({"id": visa_id, "user_id": user["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Visa not found")
+    return {"status": "deleted"}
+
+
+@api.get("/visas/{visa_id}/status")
+async def get_visa_status(visa_id: str, user: dict = Depends(get_current_user)):
+    visa = await db.visas.find_one({"id": visa_id, "user_id": user["id"]}, {"_id": 0, "user_id": 0})
+    if not visa:
+        raise HTTPException(status_code=404, detail="Visa not found")
+    return {**visa, "status": visa_status(visa)}
+
+
+# Trips
+@api.get("/trips", response_model=List[TripPublic])
+async def list_trips(user: dict = Depends(get_current_user)):
+    cur = db.trips.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("departure_date", -1)
+    trips = await cur.to_list(length=1000)
+    out = []
+    for t in trips:
+        dep = parse_date(t["departure_date"])
+        ret = parse_date(t["return_date"]) if t.get("return_date") else None
+        out.append({**t, "days_absent": trip_overlap_days(dep, ret, date(1900, 1, 1), date.today())})
+    return out
+
+
+@api.post("/trips", response_model=TripPublic)
+async def create_trip(body: TripCreate, user: dict = Depends(get_current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        **body.model_dump(),
+        "created_at": now_utc(),
+    }
+    await db.trips.insert_one(doc)
+    saved = await db.trips.find_one({"id": doc["id"]}, {"_id": 0, "user_id": 0})
+    dep = parse_date(saved["departure_date"])
+    ret = parse_date(saved["return_date"]) if saved.get("return_date") else None
+    saved["days_absent"] = trip_overlap_days(dep, ret, date(1900, 1, 1), date.today())
+    return saved
+
+
+@api.patch("/trips/{trip_id}", response_model=TripPublic)
+async def update_trip(trip_id: str, body: TripUpdate, user: dict = Depends(get_current_user)):
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    res = await db.trips.update_one({"id": trip_id, "user_id": user["id"]}, {"$set": updates})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    saved = await db.trips.find_one({"id": trip_id}, {"_id": 0, "user_id": 0})
+    dep = parse_date(saved["departure_date"])
+    ret = parse_date(saved["return_date"]) if saved.get("return_date") else None
+    saved["days_absent"] = trip_overlap_days(dep, ret, date(1900, 1, 1), date.today())
+    return saved
+
+
+@api.delete("/trips/{trip_id}")
+async def delete_trip(trip_id: str, user: dict = Depends(get_current_user)):
+    res = await db.trips.delete_one({"id": trip_id, "user_id": user["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    return {"status": "deleted"}
+
+
+# Documents
+@api.get("/documents", response_model=List[DocumentPublic])
+async def list_documents(user: dict = Depends(get_current_user)):
+    cur = db.documents.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("created_at", -1)
+    return await cur.to_list(length=200)
+
+
+@api.post("/documents", response_model=DocumentPublic)
+async def create_document(body: DocumentCreate, user: dict = Depends(get_current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        **body.model_dump(),
+        "created_at": now_utc(),
+    }
+    await db.documents.insert_one(doc)
+    return await db.documents.find_one({"id": doc["id"]}, {"_id": 0, "user_id": 0})
+
+
+@api.delete("/documents/{doc_id}")
+async def delete_document(doc_id: str, user: dict = Depends(get_current_user)):
+    res = await db.documents.delete_one({"id": doc_id, "user_id": user["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"status": "deleted"}
+
+
+# Stats
+@api.get("/stats/absence")
+async def get_absence_stats(user: dict = Depends(get_current_user)):
+    return await calculate_absence_stats(user["id"])
+
+
+@api.get("/stats/eligibility")
+async def get_eligibility(user: dict = Depends(get_current_user)):
+    return await calculate_eligibility_dates(user["id"])
+
+
+@api.get("/stats/timeline")
+async def get_timeline(user: dict = Depends(get_current_user)):
+    cur = db.visas.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("start_date", 1)
+    visas = await cur.to_list(length=100)
+    eligibility = await calculate_eligibility_dates(user["id"])
+    today = date.today()
+    events = []
+    for v in visas:
+        events.append({
+            "id": f"v-start-{v['id']}",
+            "type": "visa_start",
+            "title": f"{v['visa_type'].replace('_', ' ').title()} visa started",
+            "date": v["start_date"],
+            "icon": "calendar",
+            "completed": parse_date(v["start_date"]) <= today,
+        })
+        events.append({
+            "id": f"v-end-{v['id']}",
+            "type": "visa_expiry",
+            "title": f"{v['visa_type'].replace('_', ' ').title()} visa expires",
+            "date": v["expiry_date"],
+            "icon": "alert-circle",
+            "completed": parse_date(v["expiry_date"]) < today,
+        })
+    if eligibility.get("ilr_eligible_date"):
+        events.append({
+            "id": "ilr-eligible",
+            "type": "ilr_eligible",
+            "title": "Eligible to apply for ILR",
+            "date": eligibility["ilr_eligible_date"],
+            "icon": "award",
+            "completed": parse_date(eligibility["ilr_eligible_date"]) <= today,
+        })
+    if eligibility.get("citizenship_eligible_date"):
+        events.append({
+            "id": "citizenship-eligible",
+            "type": "citizenship_eligible",
+            "title": "Eligible to apply for citizenship",
+            "date": eligibility["citizenship_eligible_date"],
+            "icon": "flag",
+            "completed": parse_date(eligibility["citizenship_eligible_date"]) <= today,
+        })
+    events.sort(key=lambda e: e["date"])
+    return {"events": events}
+
+
+@api.get("/reminders")
+async def get_reminders(user: dict = Depends(get_current_user)):
+    cur = db.visas.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0})
+    visas = await cur.to_list(length=100)
+    today = date.today()
+    reminders = []
+    for v in visas:
+        s = visa_status(v)
+        vname = v.get("visa_name") or v["visa_type"].replace("_", " ").title()
+        if s["is_expired"]:
+            reminders.append({
+                "id": f"exp-{v['id']}",
+                "severity": "urgent",
+                "title": f"URGENT: Your {vname} visa has expired",
+                "body": "Contact an immigration advisor immediately to discuss your options",
+                "date": v["expiry_date"],
+            })
+        elif s["days_remaining"] < 30:
+            reminders.append({
+                "id": f"crit-{v['id']}",
+                "severity": "critical",
+                "title": f"{vname} expires in {s['days_remaining']} days",
+                "body": "Renew immediately to maintain your status",
+                "date": v["expiry_date"],
+            })
+        elif s["renewal_window_open"]:
+            reminders.append({
+                "id": f"ren-{v['id']}",
+                "severity": "info",
+                "title": "You can now apply for visa renewal",
+                "body": f"Your {vname} renewal window is open",
+                "date": s["renewal_window_opens"],
+            })
+    absence = await calculate_absence_stats(user["id"])
+    if not absence["ilr"]["on_track"]:
+        reminders.append({
+            "id": "ilr-risk",
+            "severity": "critical",
+            "title": "ILR eligibility at risk",
+            "body": f"You've been outside the UK for {absence['last_12_months_days']} days in the last 12 months",
+            "date": today.isoformat(),
+        })
+    if not absence["citizenship"]["on_track"]:
+        reminders.append({
+            "id": "cit-risk",
+            "severity": "high",
+            "title": "Citizenship absence threshold approaching",
+            "body": f"{absence['last_12_months_days']} days outside UK in last 12 months",
+            "date": today.isoformat(),
+        })
+    return {"reminders": reminders}
+
+
+@api.get("/stats/export")
+async def export_csv(user: dict = Depends(get_current_user)):
+    if not user.get("is_premium"):
+        raise HTTPException(status_code=402, detail="Premium subscription required")
+    cur = db.trips.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("departure_date", -1)
+    trips = await cur.to_list(length=10000)
+    lines = ["country,departure_date,return_date,days_absent,reason,notes"]
+    for t in trips:
+        dep = parse_date(t["departure_date"])
+        ret = parse_date(t["return_date"]) if t.get("return_date") else None
+        days = trip_overlap_days(dep, ret, date(1900, 1, 1), date.today())
+        notes = (t.get("notes") or "").replace(",", " ").replace("\n", " ")
+        reason = (t.get("reason") or "").replace(",", " ")
+        lines.append(f"{t['country']},{t['departure_date']},{t.get('return_date','')},{days},{reason},{notes}")
+    from fastapi.responses import Response
+    return Response(content="\n".join(lines), media_type="text/csv")
+
+
+# Push notifications
+@api.post("/register-push", status_code=201)
+async def register_push(body: RegisterPushBody, user: dict = Depends(get_current_user)):
+    try:
+        resp = await _push_client.post(
+            "/api/v1/push/users/register",
+            json={"user_id": user["id"], "platform": body.platform, "device_token": body.device_token},
+        )
+        if resp.status_code >= 500:
+            raise HTTPException(502, "Push provider unavailable")
+        if resp.status_code not in (200, 201, 401):
+            resp.raise_for_status()
+    except (httpx.HTTPError, HTTPException) as e:
+        logger.warning(f"Push register relay failed (non-blocking): {e}")
+    await db.devices.update_one(
+        {"user_id": user["id"], "device_token": body.device_token},
+        {"$set": {
+            "user_id": user["id"],
+            "device_token": body.device_token,
+            "platform": body.platform,
+            "updated_at": now_utc(),
+        }},
+        upsert=True,
+    )
+    return {"status": "registered"}
+
+
+async def send_push(recipients: list, data: dict, idempotency_key: Optional[str] = None) -> None:
+    if not recipients:
+        return
+    payload = {"recipients": recipients, "data": data}
+    if idempotency_key:
+        payload["$idempotency_key"] = idempotency_key
+    try:
+        resp = await _push_client.post("/api/v1/push/trigger", json=payload)
+        if resp.status_code >= 500:
+            logger.warning("Push provider unavailable")
+            return
+        if resp.status_code not in (200, 201, 401):
+            resp.raise_for_status()
+    except Exception as e:
+        logger.warning(f"Push trigger failed (non-blocking): {e}")
+
+
+# Stripe billing
+@api.post("/billing/create-checkout-session", response_model=CheckoutSessionResponse)
+async def create_checkout_session(user: dict = Depends(get_current_user)):
+    if not STRIPE_API_KEY:
+        raise HTTPException(500, "Stripe not configured")
+    try:
+        customer_id = user.get("stripe_customer_id")
+        if not customer_id:
+            customer = stripe.Customer.create(
+                email=user["email"],
+                metadata={"app_user_id": user["id"]},
+            )
+            customer_id = customer.id
+            await db.users.update_one(
+                {"id": user["id"]},
+                {"$set": {"stripe_customer_id": customer_id}},
+            )
+
+        amount_minor = int(round(PREMIUM_PRICE_AMOUNT * 100))
+        session = stripe.checkout.Session.create(
+            mode="subscription",
+            customer=customer_id,
+            payment_method_types=["card"],
+            line_items=[{
+                "price_data": {
+                    "currency": PREMIUM_PRICE_CURRENCY,
+                    "product_data": {"name": "UK Visas Premium"},
+                    "unit_amount": amount_minor,
+                    "recurring": {"interval": "month"},
+                },
+                "quantity": 1,
+            }],
+            metadata={"user_id": user["id"]},
+            subscription_data={"metadata": {"user_id": user["id"]}},
+            success_url=f"{FRONTEND_URL}/upgrade-success?session_id={{CHECKOUT_SESSION_ID}}",
+            cancel_url=f"{FRONTEND_URL}/upgrade-cancel",
+        )
+        return CheckoutSessionResponse(checkout_url=session.url, session_id=session.id)
+    except stripe.error.StripeError as e:
+        logger.error(f"Stripe error: {e}")
+        raise HTTPException(400, str(e))
+
+
+@api.get("/billing/session/{session_id}")
+async def get_session_status(session_id: str, user: dict = Depends(get_current_user)):
+    try:
+        session = stripe.checkout.Session.retrieve(session_id)
+        paid = session.payment_status == "paid" or session.status == "complete"
+        if paid:
+            await db.users.update_one(
+                {"id": user["id"]}, {"$set": {"is_premium": True, "subscription_status": "active"}}
+            )
+        return {
+            "session_id": session_id,
+            "payment_status": session.payment_status,
+            "status": session.status,
+            "is_premium": paid,
+        }
+    except stripe.error.StripeError as e:
+        raise HTTPException(400, str(e))
+
+
+@api.post("/billing/webhook")
+async def stripe_webhook(request: Request, stripe_signature: Optional[str] = Header(None)):
+    payload = await request.body()
+    webhook_secret = os.environ.get("STRIPE_WEBHOOK_SECRET")
+    try:
+        if webhook_secret:
+            event = stripe.Webhook.construct_event(payload, stripe_signature, webhook_secret)
+        else:
+            import json as _json
+            event = _json.loads(payload.decode("utf-8"))
+    except Exception as e:
+        logger.warning(f"Webhook parse failed: {e}")
+        raise HTTPException(400, "Invalid webhook")
+
+    event_type = event["type"]
+    obj = event["data"]["object"]
+    metadata = obj.get("metadata") or {}
+    user_id = metadata.get("user_id") or metadata.get("app_user_id")
+    customer_id = obj.get("customer")
+    user_filter = {"id": user_id} if user_id else ({"stripe_customer_id": customer_id} if customer_id else None)
+
+    if event_type in ("checkout.session.completed", "customer.subscription.created", "invoice.paid", "customer.subscription.updated"):
+        if user_filter:
+            await db.users.update_one(user_filter, {"$set": {"is_premium": True, "subscription_status": "active"}})
+    elif event_type in ("customer.subscription.deleted", "invoice.payment_failed"):
+        if user_filter:
+            await db.users.update_one(user_filter, {"$set": {"is_premium": False, "subscription_status": "canceled"}})
+    return {"received": True}
+
+
+app.include_router(api)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
@@ -63,13 +809,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+
+@app.on_event("startup")
+async def startup():
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("id", unique=True)
+    await db.visas.create_index([("user_id", 1), ("created_at", -1)])
+    await db.trips.create_index([("user_id", 1), ("departure_date", -1)])
+    await db.documents.create_index([("user_id", 1)])
+    await db.devices.create_index([("user_id", 1), ("device_token", 1)], unique=True)
+    logger.info("UK Visas API started")
+
 
 @app.on_event("shutdown")
-async def shutdown_db_client():
+async def shutdown():
     client.close()
+    await _push_client.aclose()
