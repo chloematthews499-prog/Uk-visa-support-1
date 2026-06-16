@@ -23,10 +23,12 @@ import {
   Award,
   Calendar,
   CheckCircle2,
+  ChevronRight,
   Clock,
   CircleAlert,
   CirclePlus,
   Flag,
+  Info,
   Plane,
   Plus,
   Settings,
@@ -46,7 +48,17 @@ const TABS = [
   { key: "timeline", label: "Timeline" },
   { key: "documents", label: "Documents" },
   { key: "reminders", label: "Reminders" },
+  { key: "learn", label: "Learn" },
 ];
+
+// Map app visa types to gov.uk slugs (kept in sync with backend INFO_CATALOG)
+const VISA_TYPE_TO_SLUG: Record<string, string> = {
+  skilled_worker: "skilled-worker-visa",
+  spouse: "uk-family-visa",
+  graduate: "graduate-visa",
+  global_talent: "global-talent",
+  student: "student-visa",
+};
 
 const { width: screenWidth } = Dimensions.get("window");
 
@@ -213,6 +225,7 @@ export default function Dashboard() {
               loadAll();
             }} />}
             {tab === "reminders" && <RemindersTab reminders={reminders} />}
+            {tab === "learn" && <LearnTab onOpen={() => router.push("/learn")} />}
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -222,6 +235,7 @@ export default function Dashboard() {
 
 // ----------------- Visa Countdown Card -----------------
 function VisaCountdownCard({ visa }: { visa: Visa }) {
+  const router = useRouter();
   const today = new Date();
   const expiry = new Date(visa.expiry_date);
   const start = new Date(visa.start_date);
@@ -254,11 +268,27 @@ function VisaCountdownCard({ visa }: { visa: Visa }) {
             <Text style={carouselStyles.cardTitle}>Visa Countdown</Text>
             <Text style={carouselStyles.cardSubtitle}>{visaTypeLabel(visa.visa_type, visa.visa_name)}</Text>
           </View>
-          <StatusPill
-            label={isExpired ? "Expired" : visa.is_active ? "Active" : "Inactive"}
-            variant={isExpired ? "open" : "active"}
-            testID="visa-status-pill"
-          />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <StatusPill
+              label={isExpired ? "Expired" : visa.is_active ? "Active" : "Inactive"}
+              variant={isExpired ? "open" : "active"}
+              testID="visa-status-pill"
+            />
+            {VISA_TYPE_TO_SLUG[visa.visa_type] && (
+              <Pressable
+                onPress={() =>
+                  router.push({
+                    pathname: "/info/[slug]",
+                    params: { slug: VISA_TYPE_TO_SLUG[visa.visa_type], title: visaTypeLabel(visa.visa_type, visa.visa_name) },
+                  })
+                }
+                style={carouselStyles.infoBtn}
+                testID={`visa-info-button-${visa.id}`}
+              >
+                <Info size={18} color={colors.accentIndigo} />
+              </Pressable>
+            )}
+          </View>
         </View>
 
         <View
@@ -803,6 +833,80 @@ function RemindersTab({ reminders }: { reminders: Reminder[] }) {
   );
 }
 
+function LearnTab({ onOpen }: { onOpen: () => void }) {
+  const router = useRouter();
+  const QUICK = [
+    { key: "skilled_worker", label: "Skilled Worker visa", slug: "skilled-worker-visa" },
+    { key: "spouse", label: "UK family visa", slug: "uk-family-visa" },
+    { key: "graduate", label: "Graduate visa", slug: "graduate-visa" },
+    { key: "global_talent", label: "Global Talent visa", slug: "global-talent" },
+    { key: "student", label: "Student visa", slug: "student-visa" },
+    { key: "ilr", label: "Indefinite Leave to Remain", slug: "indefinite-leave-to-remain" },
+    { key: "citizenship", label: "British citizenship", slug: "british-citizenship" },
+    { key: "fees", label: "Visa fees", slug: "visa-fees" },
+  ];
+  return (
+    <Card testID="learn-quick-card">
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 6 }}>
+        <Info size={20} color={colors.accentIndigo} />
+        <Text style={{ fontSize: 18, fontWeight: "800", color: colors.primaryText }}>UK gov.uk guidance</Text>
+      </View>
+      <Text style={{ color: colors.mutedText, marginBottom: 16 }}>
+        Live-fetched from gov.uk under the Open Government Licence. Tap a topic for the full guide.
+      </Text>
+      <View style={{ gap: 10 }}>
+        {QUICK.map((q) => (
+          <Pressable
+            key={q.key}
+            onPress={() => router.push({ pathname: "/info/[slug]", params: { slug: q.slug, title: q.label } })}
+            style={learnStyles.quickRow}
+            testID={`learn-quick-${q.key}`}
+          >
+            <View style={learnStyles.quickIcon}>
+              <Info size={16} color={colors.accentIndigo} />
+            </View>
+            <Text style={learnStyles.quickLabel}>{q.label}</Text>
+            <ChevronRight size={18} color={colors.mutedText} />
+          </Pressable>
+        ))}
+      </View>
+      <Pressable onPress={onOpen} style={learnStyles.openAllBtn} testID="learn-open-all-button">
+        <Text style={{ color: "#FFFFFF", fontWeight: "700" }}>Open full Learn page</Text>
+      </Pressable>
+    </Card>
+  );
+}
+
+const learnStyles = StyleSheet.create({
+  quickRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: colors.accentIndigoSoft,
+  },
+  quickIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  quickLabel: { flex: 1, color: colors.primaryText, fontWeight: "600" },
+  openAllBtn: {
+    backgroundColor: colors.primaryCta,
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: "center",
+    marginTop: 16,
+  },
+});
+
+
+
 const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
@@ -912,6 +1016,14 @@ const carouselStyles = StyleSheet.create({
   renewalRow: { flexDirection: "row", alignItems: "center", marginTop: 16 },
   renewalLabel: { color: colors.mutedText, fontSize: 13 },
   renewalDays: { fontSize: 18, fontWeight: "800", color: colors.primaryText, marginTop: 2 },
+  infoBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.accentIndigoSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });
 
 const tripStyles = StyleSheet.create({

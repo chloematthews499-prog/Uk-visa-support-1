@@ -10,6 +10,8 @@ import httpx
 import jwt
 import bcrypt
 import stripe
+from bs4 import BeautifulSoup
+import html2text
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Header
 from fastapi.security import OAuth2PasswordBearer
 from dotenv import load_dotenv
@@ -351,6 +353,148 @@ async def config():
         "premium_price_amount": PREMIUM_PRICE_AMOUNT,
         "premium_price_currency": PREMIUM_PRICE_CURRENCY,
     }
+
+
+# ---------------------------------------------------------------------------
+# Gov.uk Visa Information (live-fetched, cached)
+# ---------------------------------------------------------------------------
+GOVUK_BASE = "https://www.gov.uk"
+GOVUK_API_BASE = "https://www.gov.uk/api/content"
+GOVUK_CACHE_TTL_SECONDS = 60 * 60 * 24  # 24 hours
+
+# Catalog: which gov.uk slugs to surface, mapped to our visa types
+INFO_CATALOG: List[dict] = [
+    {"key": "skilled_worker", "slug": "skilled-worker-visa", "title": "Skilled Worker visa", "category": "visa", "visa_type": "skilled_worker"},
+    {"key": "spouse", "slug": "uk-family-visa", "title": "UK family visa", "category": "visa", "visa_type": "spouse"},
+    {"key": "graduate", "slug": "graduate-visa", "title": "Graduate visa", "category": "visa", "visa_type": "graduate"},
+    {"key": "global_talent", "slug": "global-talent", "title": "Global Talent visa", "category": "visa", "visa_type": "global_talent"},
+    {"key": "student", "slug": "student-visa", "title": "Student visa", "category": "visa", "visa_type": "student"},
+    {"key": "ilr", "slug": "indefinite-leave-to-remain", "title": "Indefinite Leave to Remain", "category": "settlement", "visa_type": None},
+    {"key": "citizenship", "slug": "british-citizenship", "title": "Check if you can become a British citizen", "category": "citizenship", "visa_type": None},
+    {"key": "fees", "slug": "visa-fees", "title": "Visa fees", "category": "fees", "visa_type": None},
+]
+
+_html2md = html2text.HTML2Text()
+_html2md.body_width = 0  # no hard wrapping
+_html2md.ignore_images = True
+_html2md.ignore_links = False
+_html2md.bypass_tables = False
+
+
+def _html_to_markdown(html: str) -> str:
+    if not html:
+        return ""
+    # Make sure links from gov.uk are absolute
+    soup = BeautifulSoup(html, "html.parser")
+    for a in soup.find_all("a"):
+        href = a.get("href", "")
+        if href.startswith("/"):
+            a["href"] = f"{GOVUK_BASE}{href}"
+    return _html2md.handle(str(soup)).strip()
+
+
+def _parse_govuk_content(raw: dict, slug: str) -> dict:
+    title = raw.get("title", slug.replace("-", " ").title())
+    description = raw.get("description") or ""
+    updated_at = raw.get("public_updated_at") or raw.get("updated_at")
+    details = raw.get("details") or {}
+    sections: List[dict] = []
+
+    parts = details.get("parts") or []
+    if parts:
+        for p in parts:
+            sections.append({
+                "id": p.get("slug") or p.get("title", ""),
+                "title": p.get("title", ""),
+                "body_md": _html_to_markdown(p.get("body", "")),
+            })
+    else:
+        body_html = details.get("body") or ""
+        if body_html:
+            sections.append({
+                "id": "overview",
+                "title": "Overview",
+                "body_md": _html_to_markdown(body_html),
+            })
+        # Transaction document type (e.g. visa-fees)
+        intro = details.get("introductory_paragraph") or ""
+        if intro:
+            sections.append({
+                "id": "intro",
+                "title": "Overview",
+                "body_md": _html_to_markdown(intro),
+            })
+        more = details.get("more_information") or ""
+        if more:
+            sections.append({
+                "id": "more",
+                "title": "More information",
+                "body_md": _html_to_markdown(more),
+            })
+        start_link = details.get("transaction_start_link")
+        start_text = details.get("start_button_text") or "Start now"
+        if start_link:
+            sections.append({
+                "id": "start",
+                "title": "Apply",
+                "body_md": f"[{start_text}]({start_link})\n\nContinues on {details.get('will_continue_on') or 'gov.uk'}.",
+            })
+
+    return {
+        "slug": slug,
+        "title": title,
+        "description": description,
+        "source_url": f"{GOVUK_BASE}/{slug}",
+        "updated_at": updated_at,
+        "attribution": "Content from gov.uk under the Open Government Licence v3.0",
+        "sections": sections,
+    }
+
+
+@api.get("/info/catalog")
+async def info_catalog_route(user: dict = Depends(get_current_user)):
+    return {"items": INFO_CATALOG}
+
+
+@api.get("/info/topic/{slug}")
+async def info_get(slug: str, user: dict = Depends(get_current_user)):
+    # Reject slugs not in our allowlist to prevent abuse
+    allowed_slugs = {item["slug"] for item in INFO_CATALOG}
+    if slug not in allowed_slugs:
+        raise HTTPException(404, "Topic not in catalog")
+
+    cached = await db.info_cache.find_one({"slug": slug}, {"_id": 0})
+    now = now_utc()
+    if cached:
+        fetched_at = cached["fetched_at"]
+        if fetched_at.tzinfo is None:
+            fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+        if (now - fetched_at).total_seconds() < GOVUK_CACHE_TTL_SECONDS:
+            return cached["data"]
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as gov:
+            resp = await gov.get(f"{GOVUK_API_BASE}/{slug}")
+            if resp.status_code == 404:
+                raise HTTPException(404, "Topic not found on gov.uk")
+            resp.raise_for_status()
+            raw = resp.json()
+    except httpx.HTTPError as e:
+        logger.warning(f"gov.uk fetch failed for {slug}: {e}")
+        if cached:
+            return cached["data"]
+        raise HTTPException(503, "Could not reach gov.uk")
+
+    parsed = _parse_govuk_content(raw, slug)
+    await db.info_cache.update_one(
+        {"slug": slug},
+        {"$set": {"slug": slug, "data": parsed, "fetched_at": now}},
+        upsert=True,
+    )
+    return parsed
+
+
+# ---------------------------------------------------------------------------
 
 
 # Auth

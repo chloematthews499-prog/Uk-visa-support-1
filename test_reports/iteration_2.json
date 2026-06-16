@@ -1,0 +1,49 @@
+{
+  "summary": "Backend testing for the new live gov.uk content integration is complete. 32/32 pytest tests passed (100%) — 8 new tests for /api/info/* plus full regression of the prior 24-test suite (auth, visas, trips, documents, stats, reminders, push, billing). Verified: (1) /api/info/catalog returns 401 without auth and 200 with auth, returns exactly 8 items whose slugs match the spec (skilled-worker-visa, uk-family-visa, graduate-visa, global-talent, student-visa, indefinite-leave-to-remain, british-citizenship, visa-fees) and every item has key/slug/title/category/visa_type fields. (2) /api/info/topic/skilled-worker-visa (guide doc) returns title 'Skilled Worker visa', source_url ending /skilled-worker-visa, non-empty sections[] with id/title/body_md per section, body_md is markdown (no <p>/<div> tags), attribution contains 'Open Government Licence', updated_at populated. (3) /api/info/topic/british-citizenship (answer doc) returns non-empty sections. (4) /api/info/topic/visa-fees (transaction doc) parses into intro/more/start sections correctly. (5) Allowlist enforced: /api/info/topic/not-a-real-slug returns 404 with no gov.uk call. (6) Caching verified at the DB layer using pymongo against db.info_cache: after clearing the cache, first call creates exactly 1 cache doc, second call returns identical payload, doc count stays 1 and fetched_at is unchanged — confirming the cache hit path is used. Note: the review request mentions '/api/info/topic/uk-status' but 'uk-status' is the preview subdomain, not a real gov.uk slug; uk-status is NOT in the catalog and correctly returns 404 via the allowlist (covered by test_unknown_slug_returns_404). Live calls to https://www.gov.uk/api/content/<slug> succeeded for all 8 catalog slugs.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "POST /api/billing/create-checkout-session",
+        "issue": "Pre-existing env-level note (unchanged from iteration_1): STRIPE_API_KEY=sk_test_emergent is rejected by Stripe with 401; backend correctly maps to HTTP 400. Webhook path still toggles premium correctly. Not related to this iteration's feature."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/conftest.py",
+    "/app/backend/tests/test_uk_visas_api.py",
+    "/app/backend/tests/test_info_govuk.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "No code changes required for the gov.uk integration feature — all 7 acceptance criteria from the review request are satisfied.",
+    "Optional hardening: add an integration-test guarded retry/backoff around the outbound httpx.AsyncClient call to gov.uk so transient 5xx from gov.uk doesn't surface as a 503 to the client when no stale cache exists (current code already falls back to stale cache when present — good).",
+    "Optional: extract /api/info routes into a separate router module (info.py) to keep server.py focused; server.py is now 972 lines."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now 972 lines — past the 700-line threshold; recommend splitting into routers/auth.py, routers/visas.py, routers/trips.py, routers/info.py, routers/billing.py.",
+    "_parse_govuk_content handles 3 schemas in one function with both `parts` (guide) and the else branch handling answer+transaction simultaneously. Works correctly because answer docs lack introductory_paragraph/more_information/transaction_start_link, but a quick docstring documenting the matrix (guide → parts, answer → body, transaction → intro+more+start) would help future maintainers.",
+    "GOVUK_CACHE_TTL_SECONDS is hardcoded; consider making it an env var (GOVUK_CACHE_TTL_HOURS=24) for tunability.",
+    "info_cache collection has no TTL index. Documents accumulate over time; consider db.info_cache.create_index('fetched_at', expireAfterSeconds=GOVUK_CACHE_TTL_SECONDS*2) in startup to auto-evict stale entries.",
+    "The httpx.AsyncClient inside info_get is re-created on every cache-miss request. Reuse a module-level client (similar to _push_client) for connection pooling.",
+    "Allowlist check happens BEFORE cache lookup — correct (defends DB from junk lookups) and matches the spec."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_info_govuk.py (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (32/32)",
+    "frontend": "skipped (backend-only request)"
+  },
+  "seed_data_creation": "New session user registered via existing conftest fixture (qa+e2e+<uuid>@example.com). The info_cache collection is populated with cached gov.uk content for slugs: skilled-worker-visa, british-citizenship, visa-fees, graduate-visa (kept after tests — intended cache).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend public URL: https://uk-status.preview.emergentagent.com. Run: `cd /app && set -a && source backend/.env && set +a && python -m pytest backend/tests/ -v`. The gov.uk integration is fully working — live external HTTP, 24h MongoDB cache (db.info_cache), 3-schema parser, slug allowlist. The new test file /app/backend/tests/test_info_govuk.py uses pymongo directly to assert cache behavior (clears the slug doc before first call, verifies doc count stays 1 after second call, verifies fetched_at is unchanged). All 8 gov.uk slugs are reachable from this pod (verified via curl).",
+  "rca_of_issue": "No outstanding bugs. Note for clarity: the review request example slug '/api/info/topic/uk-status' refers to the preview subdomain ('uk-status.preview.emergentagent.com'), not a gov.uk content path; that slug is intentionally not in the catalog and is rejected by the allowlist with a 404 — this matches spec acceptance criterion #5 ('not-a-real-slug returns 404')."
+}

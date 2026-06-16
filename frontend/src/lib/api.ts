@@ -145,6 +145,30 @@ export interface Reminder {
   date: string;
 }
 
+export interface InfoCatalogItem {
+  key: string;
+  slug: string;
+  title: string;
+  category: "visa" | "settlement" | "citizenship" | "fees";
+  visa_type: VisaType | null;
+}
+
+export interface InfoSection {
+  id: string;
+  title: string;
+  body_md: string;
+}
+
+export interface InfoTopic {
+  slug: string;
+  title: string;
+  description: string;
+  source_url: string;
+  updated_at: string | null;
+  attribution: string;
+  sections: InfoSection[];
+}
+
 export const api = {
   // Auth
   register: (email: string, password: string, name?: string) =>
@@ -180,6 +204,10 @@ export const api = {
   timeline: () => request<{ events: TimelineEvent[] }>("/stats/timeline"),
   reminders: () => request<{ reminders: Reminder[] }>("/reminders"),
   exportCsv: () => fetch(`${BASE}/api/stats/export`, { headers: { Authorization: `Bearer ${getToken()}` } }),
+
+  // Info (gov.uk)
+  infoCatalog: () => request<{ items: InfoCatalogItem[] }>("/info/catalog"),
+  infoTopic: (slug: string) => request<InfoTopic>(`/info/topic/${slug}`),
 
   // Push
   registerPush: (platform: string, device_token: string) =>
