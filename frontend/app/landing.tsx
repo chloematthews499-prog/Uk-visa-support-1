@@ -53,6 +53,11 @@ export default function Landing() {
           <Text style={styles.ctaText}>Get Started</Text>
           <ArrowRight size={22} color="#FFFFFF" strokeWidth={2.4} />
         </TouchableOpacity>
+        <Pressable onPress={() => router.push("/privacy")} testID="landing-privacy-link">
+          <Text style={styles.footnote}>
+            By continuing you agree to our <Text style={styles.footnoteLink}>Privacy Policy</Text>
+          </Text>
+        </Pressable>
         <Text style={styles.footnote}>Not affiliated with UK Visas and Immigration</Text>
       </SafeAreaView>
     </LinearGradient>
@@ -148,5 +153,9 @@ const styles = StyleSheet.create({
     color: colors.mutedText,
     fontSize: 12,
     marginTop: 12,
+  },
+  footnoteLink: {
+    color: colors.accentIndigo,
+    fontWeight: "700",
   },
 });

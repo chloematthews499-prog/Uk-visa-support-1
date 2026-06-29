@@ -5,7 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Bell, ChevronLeft, ChevronRight, CreditCard, LogOut, Mail, Sparkles, User } from "lucide-react-native";
+import { Bell, ChevronLeft, ChevronRight, CreditCard, LogOut, Mail, Shield, Sparkles, User } from "lucide-react-native";
 
 import { useAuth } from "@/src/context/AuthContext";
 import { colors } from "@/src/lib/theme";
@@ -51,6 +51,8 @@ export default function Settings() {
             <Row icon={<Bell size={20} color={colors.accentIndigo} />} label="Notification preferences" onPress={() => router.push("/notifications-prefs")} testID="settings-notifications-row" />
             <Divider />
             <Row icon={<Mail size={20} color={colors.accentIndigo} />} label="Contact support" onPress={() => router.push("/support")} testID="settings-support-row" />
+            <Divider />
+            <Row icon={<Shield size={20} color={colors.accentIndigo} />} label="Privacy policy" onPress={() => router.push("/privacy")} testID="settings-privacy-row" />
             <Divider />
             <Row
               icon={<LogOut size={20} color={colors.dangerRed} />}
