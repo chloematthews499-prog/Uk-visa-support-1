@@ -12,7 +12,7 @@ import { ChevronLeft, FileText, Mail } from "lucide-react-native";
 import { colors } from "@/src/lib/theme";
 
 const OPERATOR_NAME = "UK Visas Checklist";
-const CONTACT_EMAIL = "support@ukvisas.app";
+const CONTACT_EMAIL = "ukvisasupport1@gmail.com";
 const LAST_UPDATED = "29 June 2026";
 
 const TERMS = `

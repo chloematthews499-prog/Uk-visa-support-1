@@ -31,11 +31,11 @@ export default function Support() {
                 For questions about your account, billing, or features, get in touch with our team.
               </Text>
               <Pressable
-                onPress={() => Linking.openURL("mailto:support@ukvisas.app")}
+                onPress={() => Linking.openURL("mailto:ukvisasupport1@gmail.com")}
                 style={styles.cta}
                 testID="contact-email-button"
               >
-                <Text style={{ color: "#FFFFFF", fontWeight: "700" }}>Email support@ukvisas.app</Text>
+                <Text style={{ color: "#FFFFFF", fontWeight: "700" }}>Email ukvisasupport1@gmail.com</Text>
               </Pressable>
             </View>
           </Card>
