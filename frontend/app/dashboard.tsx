@@ -39,6 +39,7 @@ import {
 import { useAuth } from "@/src/context/AuthContext";
 import { colors } from "@/src/lib/theme";
 import { api, AbsenceStats, EligibilityStats, Reminder, TimelineEvent, Trip, Visa, visaTypeLabel } from "@/src/lib/api";
+import { downloadCsvExport } from "@/src/lib/csvDownload";
 import { Card, ChipRow, ProgressBar, StatusPill } from "@/src/components/UI";
 import { LegalFooter } from "@/src/components/LegalFooter";
 import { formatLongDate, formatShortDate } from "@/src/lib/dates";
@@ -615,13 +616,7 @@ function AbsenceTab({
       <Card testID="data-exports-card">
         <Text style={{ fontSize: 18, fontWeight: "800", color: colors.primaryText }}>Data Exports</Text>
         <Text style={{ color: colors.mutedText, marginTop: 4, marginBottom: 12 }}>Export your travel history as CSV</Text>
-        <TouchableOpacity
-          onPress={user?.is_premium ? () => alert("CSV export available — implement download here") : onUpgrade}
-          style={[styles.bigCta, !user?.is_premium && { backgroundColor: colors.accentIndigo }]}
-          testID="export-csv-button"
-        >
-          <Text style={{ color: "#FFFFFF", fontWeight: "700" }}>{user?.is_premium ? "Export CSV" : "Unlock with Premium"}</Text>
-        </TouchableOpacity>
+        <ExportCsvButton isPremium={!!user?.is_premium} onUpgrade={onUpgrade} />
       </Card>
 
       <Card testID="absence-trip-list">
@@ -783,6 +778,60 @@ function DocumentsTab({
     </Card>
   );
 }
+
+function ExportCsvButton({ isPremium, onUpgrade }: { isPremium: boolean; onUpgrade: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  if (!isPremium) {
+    return (
+      <TouchableOpacity
+        onPress={onUpgrade}
+        style={[styles.bigCta, { backgroundColor: colors.accentIndigo }]}
+        testID="export-csv-button"
+      >
+        <Text style={{ color: "#FFFFFF", fontWeight: "700" }}>Unlock with Premium</Text>
+      </TouchableOpacity>
+    );
+  }
+  const handle = async () => {
+    setBusy(true);
+    setMsg(null);
+    const r = await downloadCsvExport();
+    setBusy(false);
+    setMsg(r.ok ? "Downloaded ✓" : r.error || "Failed");
+    setTimeout(() => setMsg(null), 3500);
+  };
+  return (
+    <View>
+      <TouchableOpacity
+        onPress={handle}
+        disabled={busy}
+        style={[styles.bigCta, busy && { opacity: 0.7 }]}
+        testID="export-csv-button"
+      >
+        {busy ? (
+          <ActivityIndicator color="#FFFFFF" />
+        ) : (
+          <Text style={{ color: "#FFFFFF", fontWeight: "700" }}>Export CSV</Text>
+        )}
+      </TouchableOpacity>
+      {msg && (
+        <Text
+          style={{
+            color: msg.includes("✓") ? colors.successGreenDark : colors.dangerRed,
+            textAlign: "center",
+            marginTop: 8,
+            fontWeight: "600",
+          }}
+          testID="export-csv-status"
+        >
+          {msg}
+        </Text>
+      )}
+    </View>
+  );
+}
+
 
 function RemindersTab({ reminders }: { reminders: Reminder[] }) {
   if (reminders.length === 0) {
