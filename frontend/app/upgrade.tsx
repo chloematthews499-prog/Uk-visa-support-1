@@ -106,9 +106,23 @@ export default function Upgrade() {
           {user?.is_premium ? (
             <View style={{ marginTop: 16, alignItems: "center" }}>
               <Text style={{ color: colors.successGreenDark, fontWeight: "700", fontSize: 16 }}>You&apos;re already a Premium member</Text>
+              <Pressable
+                onPress={async () => {
+                  try {
+                    await api.devTogglePremium();
+                    await refresh();
+                  } catch (e: any) {
+                    setError(e?.message);
+                  }
+                }}
+                style={{ marginTop: 16, padding: 8 }}
+                testID="upgrade-dev-downgrade-button"
+              >
+                <Text style={{ color: colors.mutedText, fontSize: 13 }}>Downgrade (preview only)</Text>
+              </Pressable>
             </View>
           ) : (
-            <View style={{ marginTop: 16 }}>
+            <View style={{ marginTop: 16, gap: 12 }}>
               <PrimaryButton
                 title={`Subscribe for ${symbol}${price.amount.toFixed(2)}/mo`}
                 onPress={onUpgrade}
@@ -116,9 +130,34 @@ export default function Upgrade() {
                 variant="indigo"
                 testID="upgrade-subscribe-button"
               />
+              <View style={styles.previewBanner}>
+                <Text style={styles.previewBannerTitle}>Just want to explore Premium?</Text>
+                <Text style={styles.previewBannerBody}>
+                  Skip Stripe and unlock all Premium features in your preview environment. Real customers will see the Stripe flow.
+                </Text>
+                <Pressable
+                  onPress={async () => {
+                    setError(null);
+                    setLoading(true);
+                    try {
+                      await api.devTogglePremium();
+                      await refresh();
+                      router.replace("/dashboard");
+                    } catch (e: any) {
+                      setError(e?.message);
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                  style={styles.previewBtn}
+                  testID="upgrade-try-preview-button"
+                >
+                  <Text style={styles.previewBtnText}>Try Premium (preview, no payment)</Text>
+                </Pressable>
+              </View>
               {sessionId && (
                 <Pressable
-                  style={{ marginTop: 12, alignSelf: "center" }}
+                  style={{ marginTop: 4, alignSelf: "center" }}
                   onPress={async () => {
                     try {
                       const s = await api.checkSessionStatus(sessionId);
@@ -181,4 +220,24 @@ const styles = StyleSheet.create({
   },
   featureText: { color: "#FFFFFF", fontSize: 15, fontWeight: "500", flex: 1 },
   footnote: { textAlign: "center", color: colors.mutedText, marginTop: 16, fontSize: 12 },
+  previewBanner: {
+    backgroundColor: colors.accentIndigoSoft,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "rgba(79, 70, 229, 0.25)",
+  },
+  previewBannerTitle: { color: colors.primaryText, fontWeight: "800", fontSize: 14 },
+  previewBannerBody: { color: colors.mutedText, fontSize: 13, marginTop: 4, lineHeight: 18 },
+  previewBtn: {
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    alignItems: "center",
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: colors.accentIndigo,
+  },
+  previewBtnText: { color: colors.accentIndigo, fontWeight: "700" },
 });

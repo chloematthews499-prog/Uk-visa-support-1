@@ -218,6 +218,8 @@ export const api = {
     request<{ checkout_url: string; session_id: string }>("/billing/create-checkout-session", { method: "POST" }),
   checkSessionStatus: (sessionId: string) =>
     request<{ payment_status: string; status: string; is_premium: boolean }>(`/billing/session/${sessionId}`),
+  devTogglePremium: () =>
+    request<{ is_premium: boolean; preview_mode: boolean }>("/billing/dev-toggle-premium", { method: "POST" }),
   config: () => request<{ premium_price_amount: number; premium_price_currency: string }>("/config"),
 };
 

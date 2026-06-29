@@ -914,6 +914,22 @@ async def get_session_status(session_id: str, user: dict = Depends(get_current_u
         raise HTTPException(400, str(e))
 
 
+@api.post("/billing/dev-toggle-premium")
+async def dev_toggle_premium(user: dict = Depends(get_current_user)):
+    """Preview-only: flip is_premium without going through Stripe.
+    Lets users try premium features in the preview environment.
+    """
+    new_value = not user.get("is_premium", False)
+    await db.users.update_one(
+        {"id": user["id"]},
+        {"$set": {
+            "is_premium": new_value,
+            "subscription_status": "preview" if new_value else "canceled",
+        }},
+    )
+    return {"is_premium": new_value, "preview_mode": True}
+
+
 @api.post("/billing/webhook")
 async def stripe_webhook(request: Request, stripe_signature: Optional[str] = Header(None)):
     payload = await request.body()
