@@ -122,31 +122,84 @@ Your use of these third-party services is subject to their own terms. We are not
 
 ## 9. Disclaimers
 
-THE SERVICE IS PROVIDED **"AS IS" AND "AS AVAILABLE"**, WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING ANY IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, OR NON-INFRINGEMENT.
+### 9.1 The Service is not legal or immigration advice
 
-We do not warrant that:
-- Eligibility dates, countdowns or absence calculations are accurate or sufficient for any immigration decision
-- The Service will be uninterrupted, secure, or error-free
-- gov.uk content shown in the Service is current; please always verify on gov.uk
+THE SERVICE IS PROVIDED **FOR INFORMATION AND PERSONAL ORGANISATION PURPOSES ONLY**. IT IS **NOT**:
+- legal advice
+- immigration advice
+- a substitute for advice from an OISC-registered immigration adviser or solicitor regulated by the Solicitors Regulation Authority
+- a substitute for any advice or information published by gov.uk or UK Visas and Immigration (UKVI)
+- guaranteed to be current, accurate, or complete
 
-You are solely responsible for verifying any information with the relevant authorities or a qualified advisor before acting on it.
+### 9.2 "AS IS" basis
+
+THE SERVICE IS PROVIDED **"AS IS" AND "AS AVAILABLE"**, WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING (BUT NOT LIMITED TO) ANY IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, OR NON-INFRINGEMENT.
+
+### 9.3 No guarantees
+
+Without limiting the above, we do **not** warrant that:
+
+- Eligibility dates, countdowns, absence calculations, reminders, or any other output of the Service are accurate, complete, suitable, or sufficient for any immigration decision
+- The Service will be uninterrupted, secure, error-free, or free of viruses
+- gov.uk content shown in the Service is current — gov.uk updates frequently and you must verify any information directly on gov.uk before acting on it
+- The Service will identify every relevant rule, exception, or discretionary consideration applicable to your case
+
+### 9.4 You are solely responsible
+
+You are **solely responsible** for: (a) the accuracy and completeness of any information you enter into the Service; (b) independently verifying any information with gov.uk and a qualified adviser before acting on it; (c) all decisions you make about your immigration status; and (d) all consequences of those decisions.
 
 ---
 
 ## 10. Limitation of liability
 
-To the maximum extent permitted by law:
+**READ THIS SECTION CAREFULLY.** It limits the amount we can be required to pay you.
 
-- We are **not liable** for any indirect, incidental, consequential, special or punitive damages, including loss of profits, data, goodwill, or immigration outcomes (such as refused applications, visa expiry, or removal decisions)
-- Our **total aggregate liability** for any claim arising out of or relating to the Service is limited to the greater of (a) the amount you paid us in the 12 months before the claim, or (b) £100
+### 10.1 Express disclaimers about immigration outcomes
 
-Nothing in these Terms limits or excludes our liability for: (i) death or personal injury caused by our negligence; (ii) fraud or fraudulent misrepresentation; or (iii) any liability that cannot be excluded under English law.
+You acknowledge and agree that:
+
+- The Service performs **mathematical date calculations** based on inputs **you provide**. The accuracy of any output depends entirely on the accuracy and completeness of your inputs.
+- UK immigration rules are **complex, change frequently, and contain exceptions, discretionary elements, and case-by-case considerations** that no automated tool can fully capture.
+- **We do not, and cannot, guarantee that any calculation, countdown, eligibility estimate, or reminder shown in the Service is accurate, complete, current, or sufficient for any immigration decision or application.**
+- Decisions about your immigration status, visa applications, ILR, citizenship, travel timing, document gathering, or any other immigration matter are **entirely your own responsibility**, and you must independently verify all information with gov.uk and a qualified immigration adviser before acting.
+
+### 10.2 You waive claims based on immigration outcomes
+
+To the maximum extent permitted by law, you agree **not to bring any claim** against us — and we shall **not be liable** to you — for any of the following, whether arising in contract, tort (including negligence), breach of statutory duty, or otherwise:
+
+- Visa refusal, curtailment, cancellation, or revocation
+- Loss of immigration status, removal, deportation, or denial of re-entry to the UK
+- Refused ILR, settlement, or citizenship applications
+- Missed deadlines, missed renewal windows, or expired visas
+- Costs of new applications, appeals, legal representation, or fees paid to UKVI or third parties
+- Loss of employment, income, housing, or business opportunities resulting from any immigration outcome
+- Emotional distress, reputational damage, family separation, or relocation costs
+- Any indirect, incidental, consequential, special, punitive, or exemplary damages of any kind
+- Any loss of data, goodwill, profits, or anticipated savings
+
+### 10.3 Aggregate liability cap
+
+To the maximum extent permitted by law, our **total aggregate liability** to you for **all claims** arising out of or relating to the Service, in any 12-month period, shall not exceed the **greater of**: (a) the amount you have actually paid us in the 12 months immediately preceding the event giving rise to the claim, or (b) **fifty pounds sterling (£50)**.
+
+### 10.4 No exclusion of non-excludable liability
+
+Nothing in these Terms limits or excludes our liability for:
+
+- death or personal injury caused by our negligence;
+- fraud or fraudulent misrepresentation;
+- breach of terms implied by section 12 of the Sale of Goods Act 1979 or section 2 of the Supply of Goods and Services Act 1982;
+- defective products under the Consumer Protection Act 1987; or
+- any other liability that cannot lawfully be excluded under English law or applicable consumer protection law.
+
+If any limitation in this section is held unenforceable in your jurisdiction, that limitation shall be reduced to the maximum extent permitted by applicable law, and all other limitations shall remain in full force.
 
 ---
 
 ## 11. Indemnity
 
-You agree to indemnify and hold harmless ${OPERATOR_NAME} from any claims, losses, damages, liabilities and expenses (including reasonable legal fees) arising out of your breach of these Terms or your misuse of the Service.
+To the maximum extent permitted by law, you agree to **indemnify, defend, and hold harmless** ${OPERATOR_NAME}, its owners, contractors, and agents (the "**Indemnified Parties**") from and against any and all claims, demands, actions, liabilities, losses, damages, judgments, settlements, costs, and expenses (including reasonable legal fees) arising out of or relating to: (a) your breach of these Terms; (b) your misuse of the Service; (c) your reliance on any output of the Service for any immigration decision; (d) your violation of any law or third-party right; or (e) any content or data you submit to the Service.
+
+The Indemnified Parties may, at their option, control the defence of any matter subject to indemnification at your expense. You shall not settle any matter without our prior written consent.
 
 ---
 

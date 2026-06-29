@@ -40,6 +40,7 @@ import { useAuth } from "@/src/context/AuthContext";
 import { colors } from "@/src/lib/theme";
 import { api, AbsenceStats, EligibilityStats, Reminder, TimelineEvent, Trip, Visa, visaTypeLabel } from "@/src/lib/api";
 import { Card, ChipRow, ProgressBar, StatusPill } from "@/src/components/UI";
+import { LegalFooter } from "@/src/components/LegalFooter";
 import { formatLongDate, formatShortDate } from "@/src/lib/dates";
 
 const TABS = [
@@ -227,6 +228,7 @@ export default function Dashboard() {
             {tab === "reminders" && <RemindersTab reminders={reminders} />}
             {tab === "learn" && <LearnTab onOpen={() => router.push("/learn")} />}
           </View>
+          <LegalFooter />
         </ScrollView>
       </SafeAreaView>
     </LinearGradient>
