@@ -878,7 +878,7 @@ async def create_checkout_session(user: dict = Depends(get_current_user)):
             line_items=[{
                 "price_data": {
                     "currency": PREMIUM_PRICE_CURRENCY,
-                    "product_data": {"name": "UK Visas Premium"},
+                    "product_data": {"name": "UK Visas Checklist Premium"},
                     "unit_amount": amount_minor,
                     "recurring": {"interval": "month"},
                 },

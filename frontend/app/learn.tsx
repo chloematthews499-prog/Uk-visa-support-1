@@ -127,7 +127,7 @@ export default function Learn() {
             <Text style={styles.footerLinkText}>Browse all visa topics on gov.uk</Text>
           </Pressable>
           <Text style={styles.attribution}>
-            Content from gov.uk, used under the Open Government Licence v3.0. UK Visas is not affiliated with UKVI.
+            Content from gov.uk, used under the Open Government Licence v3.0. UK Visas Checklist is not affiliated with UKVI.
           </Text>
         </ScrollView>
       </SafeAreaView>

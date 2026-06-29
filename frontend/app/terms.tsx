@@ -11,14 +11,14 @@ import { ChevronLeft, FileText, Mail } from "lucide-react-native";
 
 import { colors } from "@/src/lib/theme";
 
-const OPERATOR_NAME = "[YOUR NAME / COMPANY]";
+const OPERATOR_NAME = "UK Visas Checklist";
 const CONTACT_EMAIL = "support@ukvisas.app";
 const LAST_UPDATED = "29 June 2026";
 
 const TERMS = `
 ## 1. Agreement
 
-These Terms of Service ("Terms") form a legally binding agreement between you ("you", "your") and ${OPERATOR_NAME} ("we", "us", "our"), governing your use of the **UK Visas** mobile application and any related services (together, the "Service").
+These Terms of Service ("Terms") form a legally binding agreement between you ("you", "your") and ${OPERATOR_NAME} ("we", "us", "our"), governing your use of the **UK Visas Checklist** mobile application and any related services (together, the "Service").
 
 By creating an account, accessing or using the Service, you agree to these Terms and to our [Privacy Policy](/privacy). If you do not agree, do not use the Service.
 
@@ -26,7 +26,7 @@ By creating an account, accessing or using the Service, you agree to these Terms
 
 ## 2. What the Service is
 
-UK Visas is an **information and tracking tool** that helps you record your UK visa details, monitor absences from the UK, view residency timelines, and read publicly available immigration guidance pulled from gov.uk.
+UK Visas Checklist is an **information and tracking tool** that helps you record your UK visa details, monitor absences from the UK, view residency timelines, and read publicly available immigration guidance pulled from gov.uk.
 
 ### Important: the Service is NOT
 - Legal advice
@@ -212,7 +212,7 @@ export default function Terms() {
             </View>
             <Text style={styles.heroTitle}>The agreement at a glance</Text>
             <Text style={styles.heroSub}>
-              UK Visas is an information & tracking tool. It is not legal advice and not affiliated with UKVI. By using it, you agree to these Terms and our Privacy Policy.
+              UK Visas Checklist is an information & tracking tool. It is not legal advice and not affiliated with UKVI. By using it, you agree to these Terms and our Privacy Policy.
             </Text>
             <Pressable
               onPress={() => Linking.openURL(`mailto:${CONTACT_EMAIL}`)}
@@ -241,7 +241,7 @@ export default function Terms() {
           </View>
 
           <Text style={styles.footnote}>
-            UK Visas is not affiliated with UK Visas and Immigration. Not legal advice.
+            UK Visas Checklist is not affiliated with UK Visas and Immigration. Not legal advice.
           </Text>
         </ScrollView>
       </SafeAreaView>

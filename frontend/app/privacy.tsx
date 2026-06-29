@@ -11,14 +11,14 @@ import { ChevronLeft, Mail, Shield } from "lucide-react-native";
 
 import { colors } from "@/src/lib/theme";
 
-const OPERATOR_NAME = "[YOUR NAME / COMPANY]";
+const OPERATOR_NAME = "UK Visas Checklist";
 const CONTACT_EMAIL = "privacy@ukvisas.app";
 const LAST_UPDATED = "29 June 2026";
 
 const POLICY = `
 ## 1. Who we are
 
-${OPERATOR_NAME} ("we", "us", "our") operates the **UK Visas** mobile application ("the App").
+${OPERATOR_NAME} ("we", "us", "our") operates the **UK Visas Checklist** mobile application ("the App").
 
 For the purposes of UK data protection law (UK GDPR + Data Protection Act 2018), we are the **data controller** for personal data you provide to the App.
 
@@ -136,7 +136,7 @@ The App is not directed at children under 13. We do not knowingly collect data f
 
 ## 11. Important disclaimer
 
-UK Visas is an **information and tracking tool**. It is **not** legal advice, and we are **not** affiliated with UK Visas and Immigration, the Home Office, or any UK government body. For decisions that affect your immigration status, always consult an OISC-registered immigration advisor or solicitor.
+UK Visas Checklist is an **information and tracking tool**. It is **not** legal advice, and we are **not** affiliated with UK Visas and Immigration, the Home Office, or any UK government body. For decisions that affect your immigration status, always consult an OISC-registered immigration advisor or solicitor.
 
 ---
 
@@ -193,7 +193,7 @@ export default function Privacy() {
           </View>
 
           <Text style={styles.footnote}>
-            UK Visas is not affiliated with UK Visas and Immigration. Not legal advice.
+            UK Visas Checklist is not affiliated with UK Visas and Immigration. Not legal advice.
           </Text>
         </ScrollView>
       </SafeAreaView>

@@ -40,7 +40,7 @@ export default function Support() {
             </View>
           </Card>
           <Text style={{ textAlign: "center", color: colors.mutedText, fontSize: 12, marginTop: 16, lineHeight: 18 }}>
-            UK Visas is a tracking tool. For legal immigration advice, please consult an OISC-registered immigration advisor.
+            UK Visas Checklist is a tracking tool. For legal immigration advice, please consult an OISC-registered immigration advisor.
           </Text>
         </ScrollView>
       </SafeAreaView>

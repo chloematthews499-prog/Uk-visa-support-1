@@ -68,7 +68,7 @@ export default function Settings() {
             />
           </Card>
 
-          <Text style={styles.footnote}>UK Visas helps track your visa timeline. Not legal advice. Always consult an immigration advisor for important decisions.</Text>
+          <Text style={styles.footnote}>UK Visas Checklist helps track your visa timeline. Not legal advice. Always consult an immigration advisor for important decisions.</Text>
         </ScrollView>
       </SafeAreaView>
     </LinearGradient>

@@ -17,7 +17,7 @@ export default function Landing() {
       <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
         <View style={styles.header}>
           <Text style={styles.brand} testID="landing-brand">
-            UK Visa Timeline
+            UK Visas Checklist
           </Text>
           <Pressable
             onPress={() => router.push("/login")}
