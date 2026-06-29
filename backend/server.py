@@ -31,8 +31,11 @@ JWT_EXPIRES_HOURS = int(os.environ.get("JWT_EXPIRES_HOURS", "720"))
 EMERGENT_PUSH_KEY = os.environ.get("EMERGENT_PUSH_KEY", "placeholder")
 PUSH_BASE_URL = "https://integrations.emergentagent.com"
 STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY", "")
-PREMIUM_PRICE_AMOUNT = float(os.environ.get("PREMIUM_PRICE_AMOUNT", "4.99"))
+PREMIUM_MONTHLY_AMOUNT = float(os.environ.get("PREMIUM_MONTHLY_AMOUNT", "4.99"))
+PREMIUM_YEARLY_AMOUNT = float(os.environ.get("PREMIUM_YEARLY_AMOUNT", "50.00"))
 PREMIUM_PRICE_CURRENCY = os.environ.get("PREMIUM_PRICE_CURRENCY", "gbp")
+# Back-compat: keep PREMIUM_PRICE_AMOUNT pointing at monthly
+PREMIUM_PRICE_AMOUNT = PREMIUM_MONTHLY_AMOUNT
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://uk-status.preview.emergentagent.com")
 
 stripe.api_key = STRIPE_API_KEY
@@ -195,6 +198,10 @@ class CheckoutSessionResponse(BaseModel):
     session_id: str
 
 
+class CheckoutSessionRequest(BaseModel):
+    plan: Literal["monthly", "yearly"] = "monthly"
+
+
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
 
@@ -349,9 +356,23 @@ async def root():
 
 @api.get("/config")
 async def config():
+    monthly_total = PREMIUM_MONTHLY_AMOUNT * 12
+    savings = max(0.0, monthly_total - PREMIUM_YEARLY_AMOUNT)
+    savings_pct = int(round((savings / monthly_total) * 100)) if monthly_total > 0 else 0
     return {
-        "premium_price_amount": PREMIUM_PRICE_AMOUNT,
+        "premium_price_amount": PREMIUM_MONTHLY_AMOUNT,
         "premium_price_currency": PREMIUM_PRICE_CURRENCY,
+        "plans": {
+            "monthly": {"amount": PREMIUM_MONTHLY_AMOUNT, "interval": "month", "currency": PREMIUM_PRICE_CURRENCY},
+            "yearly": {
+                "amount": PREMIUM_YEARLY_AMOUNT,
+                "interval": "year",
+                "currency": PREMIUM_PRICE_CURRENCY,
+                "savings_amount": round(savings, 2),
+                "savings_percent": savings_pct,
+                "equivalent_monthly": round(PREMIUM_YEARLY_AMOUNT / 12, 2),
+            },
+        },
     }
 
 
@@ -854,7 +875,7 @@ async def send_push(recipients: list, data: dict, idempotency_key: Optional[str]
 
 # Stripe billing
 @api.post("/billing/create-checkout-session", response_model=CheckoutSessionResponse)
-async def create_checkout_session(user: dict = Depends(get_current_user)):
+async def create_checkout_session(body: CheckoutSessionRequest = CheckoutSessionRequest(), user: dict = Depends(get_current_user)):
     if not STRIPE_API_KEY:
         raise HTTPException(500, "Stripe not configured")
     try:
@@ -870,7 +891,16 @@ async def create_checkout_session(user: dict = Depends(get_current_user)):
                 {"$set": {"stripe_customer_id": customer_id}},
             )
 
-        amount_minor = int(round(PREMIUM_PRICE_AMOUNT * 100))
+        if body.plan == "yearly":
+            amount = PREMIUM_YEARLY_AMOUNT
+            interval = "year"
+            product_name = "UK Visas Checklist Premium (Yearly)"
+        else:
+            amount = PREMIUM_MONTHLY_AMOUNT
+            interval = "month"
+            product_name = "UK Visas Checklist Premium (Monthly)"
+
+        amount_minor = int(round(amount * 100))
         session = stripe.checkout.Session.create(
             mode="subscription",
             customer=customer_id,
@@ -878,14 +908,14 @@ async def create_checkout_session(user: dict = Depends(get_current_user)):
             line_items=[{
                 "price_data": {
                     "currency": PREMIUM_PRICE_CURRENCY,
-                    "product_data": {"name": "UK Visas Checklist Premium"},
+                    "product_data": {"name": product_name},
                     "unit_amount": amount_minor,
-                    "recurring": {"interval": "month"},
+                    "recurring": {"interval": interval},
                 },
                 "quantity": 1,
             }],
-            metadata={"user_id": user["id"]},
-            subscription_data={"metadata": {"user_id": user["id"]}},
+            metadata={"user_id": user["id"], "plan": body.plan},
+            subscription_data={"metadata": {"user_id": user["id"], "plan": body.plan}},
             success_url=f"{FRONTEND_URL}/upgrade-success?session_id={{CHECKOUT_SESSION_ID}}",
             cancel_url=f"{FRONTEND_URL}/upgrade-cancel",
         )

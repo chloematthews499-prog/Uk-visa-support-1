@@ -1,13 +1,13 @@
 /**
- * Upgrade screen — Stripe premium subscription.
+ * Upgrade screen — Stripe premium subscription (monthly or yearly).
  */
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, Platform, Linking } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View, Platform } from "react-native";
 import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as WebBrowser from "expo-web-browser";
-import { ChevronLeft, Check, Sparkles } from "lucide-react-native";
+import { Check, ChevronLeft, Sparkles, Star } from "lucide-react-native";
 
 import { colors } from "@/src/lib/theme";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
@@ -22,17 +22,37 @@ const FEATURES = [
   "Cancel anytime",
 ];
 
+type Plan = "monthly" | "yearly";
+
+const symbolFor = (c: string) => (c === "gbp" ? "£" : c === "usd" ? "$" : c === "eur" ? "€" : c.toUpperCase() + " ");
+
 export default function Upgrade() {
   const router = useRouter();
   const { user, refresh } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [price, setPrice] = useState<{ amount: number; currency: string }>({ amount: 4.99, currency: "gbp" });
+  const [selectedPlan, setSelectedPlan] = useState<Plan>("yearly");
+  const [pricing, setPricing] = useState<{
+    monthly: { amount: number; currency: string };
+    yearly: { amount: number; currency: string; savings_amount: number; savings_percent: number; equivalent_monthly: number };
+  } | null>(null);
 
   useEffect(() => {
-    api.config()
-      .then((c) => setPrice({ amount: c.premium_price_amount, currency: c.premium_price_currency }))
+    api
+      .config()
+      .then((c) =>
+        setPricing({
+          monthly: { amount: c.plans.monthly.amount, currency: c.plans.monthly.currency },
+          yearly: {
+            amount: c.plans.yearly.amount,
+            currency: c.plans.yearly.currency,
+            savings_amount: c.plans.yearly.savings_amount,
+            savings_percent: c.plans.yearly.savings_percent,
+            equivalent_monthly: c.plans.yearly.equivalent_monthly,
+          },
+        }),
+      )
       .catch(() => {});
   }, []);
 
@@ -40,13 +60,12 @@ export default function Upgrade() {
     setError(null);
     setLoading(true);
     try {
-      const { checkout_url, session_id } = await api.createCheckoutSession();
+      const { checkout_url, session_id } = await api.createCheckoutSession(selectedPlan);
       setSessionId(session_id);
       if (Platform.OS === "web") {
         window.location.href = checkout_url;
       } else {
         await WebBrowser.openBrowserAsync(checkout_url);
-        // After return, poll session
         await refresh();
         try {
           const status = await api.checkSessionStatus(session_id);
@@ -63,7 +82,14 @@ export default function Upgrade() {
     }
   };
 
-  const symbol = price.currency === "gbp" ? "£" : price.currency === "usd" ? "$" : "€";
+  const monthlySym = pricing ? symbolFor(pricing.monthly.currency) : "£";
+  const yearlySym = pricing ? symbolFor(pricing.yearly.currency) : "£";
+
+  const ctaPrice = (() => {
+    if (!pricing) return "";
+    if (selectedPlan === "yearly") return `${yearlySym}${pricing.yearly.amount.toFixed(2)}/yr`;
+    return `${monthlySym}${pricing.monthly.amount.toFixed(2)}/mo`;
+  })();
 
   return (
     <LinearGradient colors={[colors.bgStart, colors.bgEnd]} style={{ flex: 1 }}>
@@ -83,12 +109,6 @@ export default function Upgrade() {
               <Text style={styles.badgeText}>PREMIUM</Text>
             </View>
             <Text style={styles.heroTitle}>Unlock your full immigration toolkit</Text>
-            <Text style={styles.heroPrice}>
-              {symbol}
-              {price.amount.toFixed(2)}
-              <Text style={styles.heroPriceUnit}> / month</Text>
-            </Text>
-
             <View style={{ gap: 12, marginTop: 24 }}>
               {FEATURES.map((f) => (
                 <View key={f} style={styles.featureRow}>
@@ -101,63 +121,93 @@ export default function Upgrade() {
             </View>
           </View>
 
+          {pricing && !user?.is_premium && (
+            <View style={styles.plansBlock}>
+              <Text style={styles.plansHeading}>Choose your plan</Text>
+
+              {/* Yearly card */}
+              <Pressable
+                onPress={() => setSelectedPlan("yearly")}
+                style={[styles.planCard, selectedPlan === "yearly" && styles.planCardActive]}
+                testID="plan-yearly"
+              >
+                <View style={styles.bestValueBadge}>
+                  <Star size={11} color="#FFFFFF" fill="#FFFFFF" />
+                  <Text style={styles.bestValueText}>BEST VALUE · SAVE {pricing.yearly.savings_percent}%</Text>
+                </View>
+                <View style={styles.planRow}>
+                  <View style={[styles.radio, selectedPlan === "yearly" && styles.radioOn]}>
+                    {selectedPlan === "yearly" && <View style={styles.radioDot} />}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.planName}>Yearly</Text>
+                    <Text style={styles.planMonthly}>
+                      Just {yearlySym}
+                      {pricing.yearly.equivalent_monthly.toFixed(2)}/month, billed annually
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={styles.planPrice}>
+                      {yearlySym}
+                      {pricing.yearly.amount.toFixed(2)}
+                    </Text>
+                    <Text style={styles.planUnit}>per year</Text>
+                  </View>
+                </View>
+                {pricing.yearly.savings_amount > 0 && (
+                  <Text style={styles.savingsLine}>
+                    Save {yearlySym}
+                    {pricing.yearly.savings_amount.toFixed(2)} vs paying monthly
+                  </Text>
+                )}
+              </Pressable>
+
+              {/* Monthly card */}
+              <Pressable
+                onPress={() => setSelectedPlan("monthly")}
+                style={[styles.planCard, selectedPlan === "monthly" && styles.planCardActive]}
+                testID="plan-monthly"
+              >
+                <View style={styles.planRow}>
+                  <View style={[styles.radio, selectedPlan === "monthly" && styles.radioOn]}>
+                    {selectedPlan === "monthly" && <View style={styles.radioDot} />}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.planName}>Monthly</Text>
+                    <Text style={styles.planMonthly}>Billed every month</Text>
+                  </View>
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={styles.planPrice}>
+                      {monthlySym}
+                      {pricing.monthly.amount.toFixed(2)}
+                    </Text>
+                    <Text style={styles.planUnit}>per month</Text>
+                  </View>
+                </View>
+              </Pressable>
+            </View>
+          )}
+
           {error && <Text style={{ color: colors.dangerRed, textAlign: "center", marginTop: 12 }}>{error}</Text>}
 
           {user?.is_premium ? (
             <View style={{ marginTop: 16, alignItems: "center" }}>
-              <Text style={{ color: colors.successGreenDark, fontWeight: "700", fontSize: 16 }}>You&apos;re already a Premium member</Text>
-              <Pressable
-                onPress={async () => {
-                  try {
-                    await api.devTogglePremium();
-                    await refresh();
-                  } catch (e: any) {
-                    setError(e?.message);
-                  }
-                }}
-                style={{ marginTop: 16, padding: 8 }}
-                testID="upgrade-dev-downgrade-button"
-              >
-                <Text style={{ color: colors.mutedText, fontSize: 13 }}>Downgrade (preview only)</Text>
-              </Pressable>
+              <Text style={{ color: colors.successGreenDark, fontWeight: "700", fontSize: 16 }}>
+                You&apos;re already a Premium member
+              </Text>
             </View>
           ) : (
-            <View style={{ marginTop: 16, gap: 12 }}>
+            <View style={{ marginTop: 16 }}>
               <PrimaryButton
-                title={`Subscribe for ${symbol}${price.amount.toFixed(2)}/mo`}
+                title={`Subscribe for ${ctaPrice}`}
                 onPress={onUpgrade}
                 loading={loading}
                 variant="indigo"
                 testID="upgrade-subscribe-button"
               />
-              <View style={styles.previewBanner}>
-                <Text style={styles.previewBannerTitle}>Just want to explore Premium?</Text>
-                <Text style={styles.previewBannerBody}>
-                  Skip Stripe and unlock all Premium features in your preview environment. Real customers will see the Stripe flow.
-                </Text>
-                <Pressable
-                  onPress={async () => {
-                    setError(null);
-                    setLoading(true);
-                    try {
-                      await api.devTogglePremium();
-                      await refresh();
-                      router.replace("/dashboard");
-                    } catch (e: any) {
-                      setError(e?.message);
-                    } finally {
-                      setLoading(false);
-                    }
-                  }}
-                  style={styles.previewBtn}
-                  testID="upgrade-try-preview-button"
-                >
-                  <Text style={styles.previewBtnText}>Try Premium (preview, no payment)</Text>
-                </Pressable>
-              </View>
               {sessionId && (
                 <Pressable
-                  style={{ marginTop: 4, alignSelf: "center" }}
+                  style={{ marginTop: 12, alignSelf: "center" }}
                   onPress={async () => {
                     try {
                       const s = await api.checkSessionStatus(sessionId);
@@ -173,12 +223,14 @@ export default function Upgrade() {
                   }}
                   testID="upgrade-check-status-button"
                 >
-                  <Text style={{ color: colors.accentIndigo, fontWeight: "700" }}>I&apos;ve completed payment — refresh</Text>
+                  <Text style={{ color: colors.accentIndigo, fontWeight: "700" }}>
+                    I&apos;ve completed payment — refresh
+                  </Text>
                 </Pressable>
               )}
             </View>
           )}
-          <Text style={styles.footnote}>Secure checkout powered by Stripe.</Text>
+          <Text style={styles.footnote}>Secure checkout powered by Stripe. Cancel anytime.</Text>
         </ScrollView>
       </SafeAreaView>
     </LinearGradient>
@@ -206,9 +258,7 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
   },
   badgeText: { color: "#FFFFFF", fontWeight: "800", letterSpacing: 1 },
-  heroTitle: { color: "#FFFFFF", fontWeight: "900", fontSize: 28, marginTop: 18, letterSpacing: -0.6 },
-  heroPrice: { color: "#FFFFFF", fontWeight: "900", fontSize: 40, marginTop: 12 },
-  heroPriceUnit: { color: "rgba(255,255,255,0.7)", fontWeight: "600", fontSize: 16 },
+  heroTitle: { color: "#FFFFFF", fontWeight: "900", fontSize: 26, marginTop: 18, letterSpacing: -0.6 },
   featureRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   checkBox: {
     width: 24,
@@ -219,25 +269,56 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   featureText: { color: "#FFFFFF", fontSize: 15, fontWeight: "500", flex: 1 },
-  footnote: { textAlign: "center", color: colors.mutedText, marginTop: 16, fontSize: 12 },
-  previewBanner: {
-    backgroundColor: colors.accentIndigoSoft,
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "rgba(79, 70, 229, 0.25)",
-  },
-  previewBannerTitle: { color: colors.primaryText, fontWeight: "800", fontSize: 14 },
-  previewBannerBody: { color: colors.mutedText, fontSize: 13, marginTop: 4, lineHeight: 18 },
-  previewBtn: {
+  plansBlock: { marginTop: 24, gap: 12 },
+  plansHeading: { fontSize: 18, fontWeight: "800", color: colors.primaryText, marginBottom: 4 },
+  planCard: {
     backgroundColor: colors.surface,
-    borderRadius: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    alignItems: "center",
-    marginTop: 12,
-    borderWidth: 1,
-    borderColor: colors.accentIndigo,
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 2,
+    borderColor: colors.borderLight,
+    position: "relative",
   },
-  previewBtnText: { color: colors.accentIndigo, fontWeight: "700" },
+  planCardActive: {
+    borderColor: colors.accentIndigo,
+    backgroundColor: colors.accentIndigoSoft,
+  },
+  bestValueBadge: {
+    position: "absolute",
+    top: -10,
+    right: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: colors.successGreen,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  bestValueText: { color: "#FFFFFF", fontWeight: "900", fontSize: 10, letterSpacing: 0.5 },
+  planRow: { flexDirection: "row", alignItems: "center", gap: 14 },
+  radio: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: colors.borderLight,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radioOn: { borderColor: colors.accentIndigo },
+  radioDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: colors.accentIndigo },
+  planName: { fontSize: 17, fontWeight: "800", color: colors.primaryText },
+  planMonthly: { color: colors.mutedText, fontSize: 13, marginTop: 2 },
+  planPrice: { fontSize: 22, fontWeight: "900", color: colors.primaryText, letterSpacing: -0.5 },
+  planUnit: { color: colors.mutedText, fontSize: 11, marginTop: 2 },
+  savingsLine: {
+    marginTop: 10,
+    color: colors.successGreenDark,
+    fontWeight: "700",
+    fontSize: 13,
+    textAlign: "center",
+  },
+  footnote: { textAlign: "center", color: colors.mutedText, marginTop: 16, fontSize: 12 },
 });

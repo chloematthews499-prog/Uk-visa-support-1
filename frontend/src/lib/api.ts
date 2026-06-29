@@ -214,13 +214,31 @@ export const api = {
     request<{ status: string }>("/register-push", { method: "POST", body: JSON.stringify({ platform, device_token }) }),
 
   // Billing
-  createCheckoutSession: () =>
-    request<{ checkout_url: string; session_id: string }>("/billing/create-checkout-session", { method: "POST" }),
+  createCheckoutSession: (plan: "monthly" | "yearly" = "monthly") =>
+    request<{ checkout_url: string; session_id: string }>("/billing/create-checkout-session", {
+      method: "POST",
+      body: JSON.stringify({ plan }),
+    }),
   checkSessionStatus: (sessionId: string) =>
     request<{ payment_status: string; status: string; is_premium: boolean }>(`/billing/session/${sessionId}`),
   devTogglePremium: () =>
     request<{ is_premium: boolean; preview_mode: boolean }>("/billing/dev-toggle-premium", { method: "POST" }),
-  config: () => request<{ premium_price_amount: number; premium_price_currency: string }>("/config"),
+  config: () =>
+    request<{
+      premium_price_amount: number;
+      premium_price_currency: string;
+      plans: {
+        monthly: { amount: number; interval: "month"; currency: string };
+        yearly: {
+          amount: number;
+          interval: "year";
+          currency: string;
+          savings_amount: number;
+          savings_percent: number;
+          equivalent_monthly: number;
+        };
+      };
+    }>("/config"),
 };
 
 export const visaTypeLabel = (t: VisaType, customName?: string | null): string => {
