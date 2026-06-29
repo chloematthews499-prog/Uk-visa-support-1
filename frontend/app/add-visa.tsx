@@ -7,19 +7,19 @@ import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
-import { ChevronLeft, Check } from "lucide-react-native";
+import { ChevronLeft, Check, Info } from "lucide-react-native";
 
 import { colors } from "@/src/lib/theme";
 import { FormInput } from "@/src/components/FormInput";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { api, VisaType, visaTypeLabel } from "@/src/lib/api";
 
-const VISA_OPTIONS: { value: VisaType; label: string }[] = [
-  { value: "skilled_worker", label: "Skilled Worker" },
-  { value: "spouse", label: "Spouse" },
-  { value: "graduate", label: "Graduate" },
-  { value: "global_talent", label: "Global Talent" },
-  { value: "student", label: "Student" },
+const VISA_OPTIONS: { value: VisaType; label: string; slug?: string }[] = [
+  { value: "skilled_worker", label: "Skilled Worker", slug: "skilled-worker-visa" },
+  { value: "spouse", label: "Spouse", slug: "uk-family-visa" },
+  { value: "graduate", label: "Graduate", slug: "graduate-visa" },
+  { value: "global_talent", label: "Global Talent", slug: "global-talent" },
+  { value: "student", label: "Student", slug: "student-visa" },
   { value: "other", label: "Other" },
 ];
 
@@ -87,19 +87,36 @@ export default function AddVisa() {
         >
           <View style={styles.card}>
             <Text style={styles.label}>Visa type</Text>
+            <Text style={styles.hint}>Tap a type to select. Tap the <Text style={{ fontWeight: "700" }}>(i)</Text> to read the official gov.uk requirements.</Text>
             <View style={styles.chipGrid}>
               {VISA_OPTIONS.map((o) => {
                 const selected = visaType === o.value;
                 return (
-                  <Pressable
-                    key={o.value}
-                    onPress={() => setVisaType(o.value)}
-                    style={[styles.typeChip, selected && styles.typeChipActive]}
-                    testID={`visa-type-${o.value}`}
-                  >
-                    {selected && <Check size={14} color="#FFFFFF" style={{ marginRight: 6 }} />}
-                    <Text style={selected ? styles.typeChipTextActive : styles.typeChipText}>{o.label}</Text>
-                  </Pressable>
+                  <View key={o.value} style={styles.chipWrap}>
+                    <Pressable
+                      onPress={() => setVisaType(o.value)}
+                      style={[styles.typeChip, selected && styles.typeChipActive]}
+                      testID={`visa-type-${o.value}`}
+                    >
+                      {selected && <Check size={14} color="#FFFFFF" style={{ marginRight: 6 }} />}
+                      <Text style={selected ? styles.typeChipTextActive : styles.typeChipText}>{o.label}</Text>
+                    </Pressable>
+                    {o.slug && (
+                      <Pressable
+                        onPress={() =>
+                          router.push({
+                            pathname: "/info/[slug]",
+                            params: { slug: o.slug as string, title: o.label },
+                          })
+                        }
+                        style={styles.infoBtn}
+                        hitSlop={8}
+                        testID={`visa-type-info-${o.value}`}
+                      >
+                        <Info size={14} color={colors.accentIndigo} />
+                      </Pressable>
+                    )}
+                  </View>
                 );
               })}
             </View>
@@ -181,8 +198,10 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     padding: 20,
   },
-  label: { color: colors.primaryText, fontSize: 14, fontWeight: "600", marginBottom: 8 },
+  label: { color: colors.primaryText, fontSize: 14, fontWeight: "600", marginBottom: 4 },
+  hint: { color: colors.mutedText, fontSize: 12, marginBottom: 10, lineHeight: 17 },
   chipGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 16 },
+  chipWrap: { flexDirection: "row", alignItems: "center", gap: 4 },
   typeChip: {
     flexDirection: "row",
     alignItems: "center",
@@ -194,5 +213,15 @@ const styles = StyleSheet.create({
   typeChipActive: { backgroundColor: colors.primaryCta },
   typeChipText: { color: colors.primaryText, fontWeight: "600" },
   typeChipTextActive: { color: "#FFFFFF", fontWeight: "700" },
+  infoBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: colors.accentIndigo,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   error: { color: colors.dangerRed, marginTop: 8 },
 });
