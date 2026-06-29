@@ -55,7 +55,9 @@ export default function Landing() {
         </TouchableOpacity>
         <Pressable onPress={() => router.push("/privacy")} testID="landing-privacy-link">
           <Text style={styles.footnote}>
-            By continuing you agree to our <Text style={styles.footnoteLink}>Privacy Policy</Text>
+            By continuing you agree to our{" "}
+            <Text style={styles.footnoteLink} onPress={() => router.push("/terms")}>Terms</Text>{" "}&{" "}
+            <Text style={styles.footnoteLink}>Privacy Policy</Text>
           </Text>
         </Pressable>
         <Text style={styles.footnote}>Not affiliated with UK Visas and Immigration</Text>

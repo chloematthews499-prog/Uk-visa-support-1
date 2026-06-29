@@ -97,7 +97,9 @@ export default function Register() {
 
           <Pressable onPress={() => router.push("/privacy")} style={{ alignSelf: "center", padding: 8 }} testID="register-privacy-link">
             <Text style={{ color: colors.mutedText, fontSize: 12, textAlign: "center" }}>
-              By signing up you agree to our <Text style={{ color: colors.accentIndigo, fontWeight: "700" }}>Privacy Policy</Text>
+              By signing up you agree to our{" "}
+              <Text style={{ color: colors.accentIndigo, fontWeight: "700" }}>Terms of Service</Text>{" "}and{" "}
+              <Text style={{ color: colors.accentIndigo, fontWeight: "700" }}>Privacy Policy</Text>
             </Text>
           </Pressable>
 
