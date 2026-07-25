@@ -36,7 +36,7 @@ PREMIUM_YEARLY_AMOUNT = float(os.environ.get("PREMIUM_YEARLY_AMOUNT", "50.00"))
 PREMIUM_PRICE_CURRENCY = os.environ.get("PREMIUM_PRICE_CURRENCY", "gbp")
 # Back-compat: keep PREMIUM_PRICE_AMOUNT pointing at monthly
 PREMIUM_PRICE_AMOUNT = PREMIUM_MONTHLY_AMOUNT
-FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://uk-status.preview.emergentagent.com")
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "").rstrip("/")
 
 stripe.api_key = STRIPE_API_KEY
 
@@ -946,9 +946,24 @@ async def send_push(recipients: list, data: dict, idempotency_key: Optional[str]
 
 # Stripe billing
 @api.post("/billing/create-checkout-session", response_model=CheckoutSessionResponse)
-async def create_checkout_session(body: CheckoutSessionRequest = CheckoutSessionRequest(), user: dict = Depends(get_current_user)):
+async def create_checkout_session(
+    request: Request,
+    body: CheckoutSessionRequest = CheckoutSessionRequest(),
+    user: dict = Depends(get_current_user),
+):
     if not STRIPE_API_KEY:
         raise HTTPException(500, "Stripe not configured")
+    # Resolve frontend base URL for Stripe redirects. Preference order:
+    # 1) explicit FRONTEND_URL env var (production)
+    # 2) request's Origin header (dev/preview)
+    # 3) referer header
+    origin = (
+        FRONTEND_URL
+        or (request.headers.get("origin") or "").rstrip("/")
+        or (request.headers.get("referer") or "").rstrip("/")
+    )
+    if not origin:
+        raise HTTPException(500, "Frontend URL not configured (set FRONTEND_URL env var)")
     try:
         customer_id = user.get("stripe_customer_id")
         if not customer_id:
@@ -987,8 +1002,8 @@ async def create_checkout_session(body: CheckoutSessionRequest = CheckoutSession
             }],
             metadata={"user_id": user["id"], "plan": body.plan},
             subscription_data={"metadata": {"user_id": user["id"], "plan": body.plan}},
-            success_url=f"{FRONTEND_URL}/upgrade-success?session_id={{CHECKOUT_SESSION_ID}}",
-            cancel_url=f"{FRONTEND_URL}/upgrade-cancel",
+            success_url=f"{origin}/upgrade-success?session_id={{CHECKOUT_SESSION_ID}}",
+            cancel_url=f"{origin}/upgrade-cancel",
         )
         return CheckoutSessionResponse(checkout_url=session.url, session_id=session.id)
     except stripe.error.StripeError as e:

@@ -1,0 +1,42 @@
+{
+  "summary": "Verified the Stripe checkout URL resolution bug fix (module-level FRONTEND_URL fallback changed from a hardcoded preview URL to empty string, with dynamic per-request resolution). Ran the full regression suite: 65/65 tests PASSED (59 existing + 6 new targeted probes). New behavior verified in-process with FRONTEND_URL='' + mocked Stripe: (1) Origin header is honored -> success_url='https://my-app.example.com/upgrade-success?session_id=...' and cancel_url='https://my-app.example.com/upgrade-cancel'; (2) Referer header used as last fallback when Origin absent; (3) HTTP 500 with detail 'Frontend URL not configured (set FRONTEND_URL env var)' when env is empty and no Origin/Referer sent. Live regression against the public backend: monthly & yearly checkout sessions both return 200 with a stripe.com checkout_url (session_id present) - the pod's FRONTEND_URL (backend/.env) is still set to the preview URL so production semantics unchanged. Also confirmed the splash-image.png asset exists at frontend/assets/images/splash-image.png and app.json references match; no backend code reads app.json (grep clean). No 5xx logs during the run. Deployment-blocker fixed cleanly, no regressions.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_checkout_url_resolution.py",
+    "/app/backend/tests/test_uk_visas_api.py",
+    "/app/backend/tests/test_info_govuk.py",
+    "/app/backend/tests/test_rolling_absence.py",
+    "/app/backend/tests/test_regression_probes.py",
+    "/app/backend/tests/conftest.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "None required for the FRONTEND_URL fix - it works as designed. Env var wins, then Origin, then Referer, then 500.",
+    "(Carried over, non-blocking) server.py is 1104 lines; consider extracting billing/stats/info/reminders into routers/ modules.",
+    "(Optional hardening, non-blocking) Persist processed Stripe event ids in a webhook_events collection to make webhook idempotency explicit rather than relying on state-idempotent mutations."
+  ],
+  "critical_code_review_comments": [
+    "FRONTEND_URL resolution order is correct: env -> Origin -> Referer -> 500. Both header lookups use .lower() key names ('origin', 'referer'); Starlette Headers is case-insensitive so this is safe.",
+    "Referer fallback uses the full Referer value verbatim (with any path); this is acceptable because Stripe will accept the constructed URL, but it does mean success_url may embed the referring page's path (e.g., '/some/path/upgrade-success'). If cleaner URLs matter, parse just the scheme+netloc from Referer. Not a bug - documented in test_referer_header_used_as_last_fallback.",
+    "The 500 status for missing FRONTEND_URL is developer-facing rather than user-facing - the detail message includes the env var name which is helpful for pod ops. Fine as-is.",
+    "Deployment blocker is genuinely resolved: if FRONTEND_URL is unset in production, requests carrying an Origin header (from the SPA) will still get a working Stripe checkout with correct success_url."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_checkout_url_resolution.py (new - 6 regression tests for FRONTEND_URL resolution fix)"
+  ],
+  "success_rate": {"backend": "100% (65/65 pytest)", "frontend": "not tested (per request - backend only)"},
+  "seed_data_creation": "Live tests register a fresh user per class via /api/auth/register with a UUID-suffixed email (qa+ckout+<uuid>@example.com). In-process tests use dependency_overrides to inject a static fake user with a pre-populated stripe_customer_id so no Stripe.Customer.create call is made and no Mongo writes occur.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Total backend coverage is now 65 tests across 5 files. New file test_checkout_url_resolution.py has TWO test classes: (a) TestLiveCheckoutSession - hits the public URL and verifies monthly/yearly Stripe checkout still returns 200 with a stripe.com URL, tolerates 400 if the pod's Stripe key is invalid. (b) TestInProcessOriginResolution - uses FastAPI TestClient with FRONTEND_URL forced to '' and Stripe SDK monkey-patched via module attribute reassignment (server.stripe.Customer.create = fake, etc.). Uses app.dependency_overrides for get_current_user to bypass Mongo (motor's event loop otherwise closes between tests). If future refactors move stripe imports inside the endpoint, the monkey-patch strategy will need updating. FRONTEND_URL in backend/.env is still 'https://uk-status.preview.emergentagent.com' - unchanged.",
+  "rca_of_issue": "N/A - this iteration validates a bug fix. Original issue: FRONTEND_URL had a hardcoded preview URL fallback which meant a mis-configured production deploy would silently redirect Stripe success/cancel flows to the preview domain. Fix (verified): fallback changed to empty string and endpoint resolves origin from env -> Origin header -> Referer -> HTTP 500. All 65 backend tests pass."
+}
