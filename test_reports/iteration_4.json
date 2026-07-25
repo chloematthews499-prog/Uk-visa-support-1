@@ -1,0 +1,54 @@
+{
+  "summary": "Full backend regression health-check on the UK Visas Checklist app. Executed the standing 45-test suite + 14 new supplementary probes = 59/59 PASSED. No 5xx errors surfaced in backend logs during the run. Coverage: (1) Auth flow — register/login/me + 401 on missing token verified. (2) Visa CRUD — all 6 visa types (skilled_worker, spouse, graduate, global_talent, student, other) create/list/status/patch/delete round-tripped; setting is_active=true correctly flips the previous active visa off; data isolation verified — user B cannot see or delete user A's visas/trips (returns 404 on cross-user access). (3) Trip CRUD — both with return_date and still-away (no return_date) tested; days_absent computed inclusively. (4) Absence stats — max_rolling_12_months_days, worst_rolling_window {start,end,days}, ilr.worst_window_start/end all present and correct (peak 200 days over 2022-11-09 → 2023-11-08 for 2×100-day trips). (5) Eligibility — verified for skilled_worker (5y), spouse (5y), graduate (0), global_talent (3y), student (0), other (5y); ILR & citizenship dates null for graduate/student as expected. (6) Timeline — events sorted by date, includes visa_start, visa_expiry, ilr_eligible, citizenship_eligible. (7) Reminders — expiry-warning severities (urgent/critical/info) fire correctly + ilr-risk emitted with severity=critical mentioning peak day count (200) and window end (2023-11-08). (8) Billing — Stripe checkout session created for BOTH monthly and yearly plans against live sk_test key (returned 200 with valid checkout_url); webhook idempotency verified — same checkout.session.completed event fired twice both return 200 & user remains premium; customer.subscription.deleted reverts is_premium=false. (9) Gov.uk content — /api/info/topics catalog returns all 8 slugs; live fetches succeed for skilled-worker-visa, uk-family-visa, graduate-visa, global-talent, indefinite-leave-to-remain, british-citizenship, visa-fees; second call served from cache (fetched_at unchanged in mongo). (10) CSV export — 402 for non-premium; header + sanitised data rows (exactly 5 commas per row, no embedded newlines) for premium. (11) Push registration — returns 201 with EMERGENT_PUSH_KEY=placeholder (upstream 401 swallowed, local DB record still upserted); requires auth. (12) Config — returns pricing (monthly £4.99, yearly £50.00 gbp) + plans structure with savings_amount, savings_percent, equivalent_monthly; yearly < 12×monthly. All backend items in the review request are healthy — nothing silently broken.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "/api/billing/webhook",
+        "issue": "True idempotency is state-based, not event-id-based. Replays don't create duplicate side-effects (the same $set is applied), but there is no processed_event_ids collection to guarantee this if the mutation logic ever grows (e.g., adding an event log or credit ledger). Currently safe."
+      },
+      {
+        "endpoint": "/api/register-push",
+        "issue": "Non-blocking upstream 401 (placeholder key) is only logged at WARN level. Every push registration in preview produces a WARN line in backend logs — noisy but by design per test_credentials.md."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_uk_visas_api.py",
+    "/app/backend/tests/test_info_govuk.py",
+    "/app/backend/tests/test_rolling_absence.py",
+    "/app/backend/tests/test_regression_probes.py",
+    "/app/backend/tests/conftest.py",
+    "/app/test_reports/pytest/pytest_results.xml",
+    "/app/test_reports/pytest/pytest_probes.xml"
+  ],
+  "action_items": [
+    "No fixes required — full backend regression is green (59/59).",
+    "Optional hardening (non-blocking): persist processed Stripe event ids in a `webhook_events` collection to make idempotency explicit rather than relying on state-idempotent mutations. Useful if premium logic ever grows beyond a boolean flag.",
+    "Optional: consider extracting stats/reminders/billing/info handlers out of server.py (1089 lines) into routers/ modules. Pre-existing note from iteration_2/3."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1089 lines — still above the 700-line guideline. Not blocking but would benefit from routers/ split.",
+    "Webhook handler does not check for previously-processed event ids; safe today because all handled events set idempotent state, but this should be revisited before adding usage-based billing or credits.",
+    "MongoDB _id is uniformly excluded via projection `{\"_id\": 0}` — verified on all list/find_one calls; good.",
+    "All auth-guarded endpoints correctly reject missing tokens with 401 (verified via TestAuthMiddleware blanket sweep). No endpoint accidentally exposed.",
+    "Cross-user data isolation is enforced in the query itself (`{\"id\": id, \"user_id\": user['id']}`) — no info leakage between users.",
+    "parse_date supports both ISO date and datetime forms — good defensive parsing.",
+    "CSV row commas are sanitised in `reason` and `notes` fields; verified all rows contain exactly 5 commas."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_regression_probes.py (new — supplementary probes)"
+  ],
+  "success_rate": {"backend": "100% (59/59 pytest)", "frontend": "not tested (per request)"},
+  "seed_data_creation": "Each test module registers its own unique users via /api/auth/register with UUID-suffixed emails (qa+e2e+<uuid>, qa_rolling_<uuid>, qa_probe_<uuid>). Test-created visas/trips/documents are cleaned up inline; test users accumulate but are namespaced. Info cache is intentionally invalidated per-slug before some tests to exercise live gov.uk fetches.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend is stable at 59/59 across 4 test files. Coverage matrix: test_uk_visas_api.py=core auth/CRUD/stats/billing/push, test_info_govuk.py=gov.uk catalog+3 doc types+caching, test_rolling_absence.py=strict 12-month rolling ILR calculator, test_regression_probes.py=all-visa-types + data isolation + yearly plan + webhook idempotency + CSV row content + extra info topics. To add new backend probes, extend test_regression_probes.py — it uses module-scoped user_a/user_b fixtures for isolated multi-user testing. Frontend has not been tested in this iteration (backend-only per review request). Live dependencies used during test: gov.uk API (public), api.stripe.com (sk_test_emergent), integrations.emergentagent.com push relay (returns 401 with placeholder key, handled gracefully).",
+  "rca_of_issue": "N/A — this iteration is a proactive regression health-check; no bugs found."
+}
