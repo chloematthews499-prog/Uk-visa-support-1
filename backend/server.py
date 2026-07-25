@@ -84,6 +84,10 @@ def parse_date(s: str) -> date:
 
 # Models
 VisaType = Literal["skilled_worker", "spouse", "graduate", "global_talent", "student", "other"]
+# Track modifiers for visas whose ILR path depends on endorsement/subtype:
+#  - "exceptional_talent"  : Global Talent → 3 years to ILR (default)
+#  - "exceptional_promise" : Global Talent → 5 years to ILR
+VisaTrack = Literal["exceptional_talent", "exceptional_promise"]
 
 
 class UserRegister(BaseModel):
@@ -114,6 +118,7 @@ class AuthResponse(BaseModel):
 class VisaCreate(BaseModel):
     visa_type: VisaType
     visa_name: Optional[str] = None
+    visa_track: Optional[VisaTrack] = None
     start_date: str
     expiry_date: str
     visa_number: Optional[str] = None
@@ -124,6 +129,7 @@ class VisaCreate(BaseModel):
 class VisaUpdate(BaseModel):
     visa_type: Optional[VisaType] = None
     visa_name: Optional[str] = None
+    visa_track: Optional[VisaTrack] = None
     start_date: Optional[str] = None
     expiry_date: Optional[str] = None
     visa_number: Optional[str] = None
@@ -135,6 +141,7 @@ class VisaPublic(BaseModel):
     id: str
     visa_type: VisaType
     visa_name: Optional[str] = None
+    visa_track: Optional[VisaTrack] = None
     start_date: str
     expiry_date: str
     visa_number: Optional[str] = None
@@ -357,13 +364,18 @@ async def calculate_eligibility_dates(user_id: str) -> dict:
     earliest_start = min(parse_date(v["start_date"]) for v in visas)
     active = next((v for v in visas if v.get("is_active")), visas[-1])
     active_type = active["visa_type"]
+    active_track = active.get("visa_track")
     ilr_years = ILR_REQUIRED_YEARS.get(active_type, 5)
+    # Global Talent: 3 years for Exceptional Talent, 5 years for Exceptional Promise
+    if active_type == "global_talent" and active_track == "exceptional_promise":
+        ilr_years = 5
     ilr_date = earliest_start + timedelta(days=int(365.25 * ilr_years)) if ilr_years > 0 else None
     citizenship_date = ilr_date + timedelta(days=int(365.25 * 1)) if ilr_date else None
     today = date.today()
     return {
         "has_visa": True,
         "active_visa_type": active_type,
+        "active_visa_track": active_track,
         "ilr_required_years": ilr_years,
         "uk_residence_start": earliest_start.isoformat(),
         "ilr_eligible_date": ilr_date.isoformat() if ilr_date else None,

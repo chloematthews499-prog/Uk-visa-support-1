@@ -1,0 +1,36 @@
+{
+  "summary": "Backend regression + new visa_track feature verified. 72/72 pytest cases pass (65 pre-existing + 7 new probes in test_visa_track.py). Global Talent ILR path now correctly toggles between 3 years (exceptional_talent / default) and 5 years (exceptional_promise); other visa types are unaffected; PATCH recomputes eligibility live; invalid track literal is rejected 422; list endpoint returns the new field.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_visa_track.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py: calculate_eligibility_dates correctly guards visa_track only for global_talent (line 370-371). Skilled worker + exceptional_promise correctly ignored.",
+    "VisaCreate / VisaUpdate / VisaPublic all include Optional[VisaTrack]; backwards compatibility for legacy rows without the field is preserved (defaults to None → 3y for global_talent).",
+    "Pydantic Literal validation surfaces 422 for unknown track values — good.",
+    "Note (out of scope for this feature but observed): server.py is 1116 lines and uses deprecated @app.on_event lifecycle hooks (also flagged by test warnings). Consider migrating to lifespan handlers and splitting the file in a future iteration."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_visa_track.py (new — 7 probes)"
+  ],
+  "success_rate": {
+    "backend": "100% (72/72)",
+    "frontend": "not tested (backend-only request)"
+  },
+  "seed_data_creation": "Each test registers no new user; reuses session-scoped registered_user fixture and cleans up its own visa rows before/after each test to keep eligibility deterministic.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "New feature `visa_track` on visas is verified. Covered scenarios: (a) global_talent + exceptional_talent → 3y, ILR ~2026-12-31; (b) global_talent + exceptional_promise → 5y, ILR ~2028-12-31; (c) global_talent without track → 3y default (backwards compat); (d) skilled_worker + exceptional_promise → stays 5y; (e) GET /api/visas includes visa_track; (f) PATCH visa_track recomputes eligibility; (g) invalid track literal → 422. Baseline pytest count is now 72 (was 65).",
+  "rca_of_issue": "N/A — feature works as designed."
+}

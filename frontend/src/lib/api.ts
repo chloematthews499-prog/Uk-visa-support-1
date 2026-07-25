@@ -42,6 +42,7 @@ async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
 }
 
 export type VisaType = "skilled_worker" | "spouse" | "graduate" | "global_talent" | "student" | "other";
+export type VisaTrack = "exceptional_talent" | "exceptional_promise";
 
 export interface User {
   id: string;
@@ -61,6 +62,7 @@ export interface Visa {
   id: string;
   visa_type: VisaType;
   visa_name?: string | null;
+  visa_track?: VisaTrack | null;
   start_date: string;
   expiry_date: string;
   visa_number?: string | null;
@@ -134,6 +136,7 @@ export interface AbsenceStats {
 export interface EligibilityStats {
   has_visa: boolean;
   active_visa_type?: VisaType;
+  active_visa_track?: VisaTrack | null;
   ilr_required_years?: number;
   uk_residence_start?: string;
   ilr_eligible_date?: string | null;

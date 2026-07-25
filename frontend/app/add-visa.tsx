@@ -13,7 +13,7 @@ import { colors } from "@/src/lib/theme";
 import { FormInput } from "@/src/components/FormInput";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { DatePickerField } from "@/src/components/DatePickerField";
-import { api, VisaType, visaTypeLabel } from "@/src/lib/api";
+import { api, VisaType, VisaTrack, visaTypeLabel } from "@/src/lib/api";
 
 const VISA_OPTIONS: { value: VisaType; label: string; slug?: string }[] = [
   { value: "skilled_worker", label: "Skilled Worker", slug: "skilled-worker-visa" },
@@ -27,6 +27,7 @@ const VISA_OPTIONS: { value: VisaType; label: string; slug?: string }[] = [
 export default function AddVisa() {
   const router = useRouter();
   const [visaType, setVisaType] = useState<VisaType>("skilled_worker");
+  const [visaTrack, setVisaTrack] = useState<VisaTrack>("exceptional_talent");
   const [customName, setCustomName] = useState("");
   const [startDate, setStartDate] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
@@ -55,6 +56,7 @@ export default function AddVisa() {
       await api.createVisa({
         visa_type: visaType,
         visa_name: visaType === "other" ? customName.trim() : null,
+        visa_track: visaType === "global_talent" ? visaTrack : null,
         start_date: startDate,
         expiry_date: expiryDate,
         visa_number: visaNumber.trim() || null,
@@ -130,6 +132,37 @@ export default function AddVisa() {
                 placeholder="e.g. Ancestry Visa"
                 testID="visa-custom-name"
               />
+            )}
+
+            {visaType === "global_talent" && (
+              <View style={styles.trackBox} testID="visa-track-section">
+                <Text style={styles.label}>Endorsement type</Text>
+                <Text style={styles.hint}>
+                  Global Talent has two paths to ILR. Pick the one that matches your Home Office decision letter.
+                </Text>
+                <View style={styles.trackRow}>
+                  {[
+                    { value: "exceptional_talent" as VisaTrack, label: "Exceptional Talent", years: "3 years to ILR" },
+                    { value: "exceptional_promise" as VisaTrack, label: "Exceptional Promise", years: "5 years to ILR" },
+                  ].map((opt) => {
+                    const selected = visaTrack === opt.value;
+                    return (
+                      <Pressable
+                        key={opt.value}
+                        onPress={() => setVisaTrack(opt.value)}
+                        style={[styles.trackChip, selected && styles.trackChipActive]}
+                        testID={`visa-track-${opt.value}`}
+                      >
+                        {selected && <Check size={14} color="#FFFFFF" style={{ marginRight: 6 }} />}
+                        <View style={{ flexShrink: 1 }}>
+                          <Text style={selected ? styles.trackChipTitleActive : styles.trackChipTitle}>{opt.label}</Text>
+                          <Text style={selected ? styles.trackChipSubtitleActive : styles.trackChipSubtitle}>{opt.years}</Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
             )}
 
             <DatePickerField
@@ -225,4 +258,51 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   error: { color: colors.dangerRed, marginTop: 8 },
+  trackBox: {
+    marginBottom: 4,
+    paddingTop: 4,
+  },
+  trackRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 6,
+    marginBottom: 6,
+    flexWrap: "wrap",
+  },
+  trackChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    minWidth: 140,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: colors.inputBg,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+  },
+  trackChipActive: {
+    backgroundColor: colors.primaryCta,
+    borderColor: colors.primaryCta,
+  },
+  trackChipTitle: {
+    color: colors.primaryText,
+    fontWeight: "700",
+    fontSize: 14,
+  },
+  trackChipTitleActive: {
+    color: "#FFFFFF",
+    fontWeight: "700",
+    fontSize: 14,
+  },
+  trackChipSubtitle: {
+    color: colors.mutedText,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  trackChipSubtitleActive: {
+    color: "#E0EAFF",
+    fontSize: 12,
+    marginTop: 2,
+  },
 });
