@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "861471940747",
+    "project_id": "uk-visa-checklist",
+    "storage_bucket": "uk-visa-checklist.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:861471940747:android:d8925d701ce83bd680f48e",
+        "android_client_info": {
+          "package_name": "com.ukvisas.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCmBmNsO3wI6nEJnDT9GVmSV45PhQ1DU6Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
