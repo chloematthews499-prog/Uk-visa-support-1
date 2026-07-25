@@ -12,6 +12,7 @@ import { ChevronLeft } from "lucide-react-native";
 import { colors } from "@/src/lib/theme";
 import { FormInput } from "@/src/components/FormInput";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { DatePickerField } from "@/src/components/DatePickerField";
 import { api } from "@/src/lib/api";
 
 export default function AddTrip() {
@@ -27,8 +28,8 @@ export default function AddTrip() {
 
   const validate = () => {
     if (!country.trim()) return "Country is required";
-    if (!departure.match(/^\d{4}-\d{2}-\d{2}$/)) return "Departure date must be YYYY-MM-DD";
-    if (!stillAway && !returnDate.match(/^\d{4}-\d{2}-\d{2}$/)) return "Return date must be YYYY-MM-DD";
+    if (!departure.match(/^\d{4}-\d{2}-\d{2}$/)) return "Please select a departure date";
+    if (!stillAway && !returnDate.match(/^\d{4}-\d{2}-\d{2}$/)) return "Please select a return date";
     if (!stillAway && returnDate < departure) return "Return date can't be before departure";
     return null;
   };
@@ -75,26 +76,26 @@ export default function AddTrip() {
         >
           <View style={styles.card}>
             <FormInput label="Country / destination" value={country} onChangeText={setCountry} placeholder="e.g. India" testID="trip-country" />
-            <FormInput
-              label="Departure date (YYYY-MM-DD)"
+            <DatePickerField
+              label="Departure date"
               value={departure}
-              onChangeText={setDeparture}
-              placeholder="2025-05-01"
+              onChange={setDeparture}
+              placeholder="Tap to select departure date"
               testID="trip-departure-date"
-              keyboardType="numbers-and-punctuation"
+              maxDate={!stillAway && returnDate ? returnDate : undefined}
             />
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
               <Text style={{ color: colors.primaryText, fontWeight: "600" }}>I&apos;m still outside the UK</Text>
               <Switch value={stillAway} onValueChange={setStillAway} testID="trip-still-away-switch" />
             </View>
             {!stillAway && (
-              <FormInput
-                label="Return date (YYYY-MM-DD)"
+              <DatePickerField
+                label="Return date"
                 value={returnDate}
-                onChangeText={setReturnDate}
-                placeholder="2025-05-21"
+                onChange={setReturnDate}
+                placeholder="Tap to select return date"
                 testID="trip-return-date"
-                keyboardType="numbers-and-punctuation"
+                minDate={departure || undefined}
               />
             )}
             <FormInput label="Reason (optional)" value={reason} onChangeText={setReason} placeholder="Holiday, work, family..." testID="trip-reason" />

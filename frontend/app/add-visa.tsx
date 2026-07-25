@@ -12,6 +12,7 @@ import { ChevronLeft, Check, Info } from "lucide-react-native";
 import { colors } from "@/src/lib/theme";
 import { FormInput } from "@/src/components/FormInput";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { DatePickerField } from "@/src/components/DatePickerField";
 import { api, VisaType, visaTypeLabel } from "@/src/lib/api";
 
 const VISA_OPTIONS: { value: VisaType; label: string; slug?: string }[] = [
@@ -35,8 +36,8 @@ export default function AddVisa() {
   const [error, setError] = useState<string | null>(null);
 
   const validate = () => {
-    if (!startDate.match(/^\d{4}-\d{2}-\d{2}$/)) return "Start date must be YYYY-MM-DD";
-    if (!expiryDate.match(/^\d{4}-\d{2}-\d{2}$/)) return "Expiry date must be YYYY-MM-DD";
+    if (!startDate.match(/^\d{4}-\d{2}-\d{2}$/)) return "Please select a start date";
+    if (!expiryDate.match(/^\d{4}-\d{2}-\d{2}$/)) return "Please select an expiry date";
     if (expiryDate <= startDate) return "Expiry date must be after start date";
     if (visaType === "other" && !customName.trim()) return "Please name your visa";
     return null;
@@ -131,21 +132,21 @@ export default function AddVisa() {
               />
             )}
 
-            <FormInput
-              label="Start date (YYYY-MM-DD)"
+            <DatePickerField
+              label="Start date"
               value={startDate}
-              onChangeText={setStartDate}
-              placeholder="2024-01-15"
+              onChange={setStartDate}
+              placeholder="Tap to select start date"
               testID="visa-start-date"
-              keyboardType="numbers-and-punctuation"
+              maxDate={expiryDate || undefined}
             />
-            <FormInput
-              label="Expiry date (YYYY-MM-DD)"
+            <DatePickerField
+              label="Expiry date"
               value={expiryDate}
-              onChangeText={setExpiryDate}
-              placeholder="2029-01-15"
+              onChange={setExpiryDate}
+              placeholder="Tap to select expiry date"
               testID="visa-expiry-date"
-              keyboardType="numbers-and-punctuation"
+              minDate={startDate || undefined}
             />
             <FormInput
               label="Visa / BRP number (optional)"
