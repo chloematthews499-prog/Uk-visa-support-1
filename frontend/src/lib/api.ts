@@ -217,7 +217,12 @@ export const api = {
   eligibility: () => request<EligibilityStats>("/stats/eligibility"),
   timeline: () => request<{ events: TimelineEvent[] }>("/stats/timeline"),
   reminders: () => request<{ reminders: Reminder[] }>("/reminders"),
-  exportCsv: () => fetch(`${BASE}/api/stats/export`, { headers: { Authorization: `Bearer ${getToken()}` } }),
+  exportCsv: async (): Promise<Response> => {
+    const token = await getToken();
+    return fetch(`${BASE}/api/stats/export`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  },
 
   // Info (gov.uk)
   infoCatalog: () => request<{ items: InfoCatalogItem[] }>("/info/catalog"),

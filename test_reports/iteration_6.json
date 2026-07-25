@@ -1,0 +1,41 @@
+{
+  "summary": "Backend regression re-run after the frontend api.ts exportCsv() async fix. Full pytest suite: 65/65 PASSED (test_uk_visas_api.py + test_info_govuk.py + test_rolling_absence.py + test_regression_probes.py + test_checkout_url_resolution.py). Frontend fix reviewed statically at /app/frontend/src/lib/api.ts lines 220-225 - now correctly `async () => { const token = await getToken(); return fetch(..., { headers: token ? { Authorization: `Bearer ${token}` } : {} }); }` - no more `Bearer [object Promise]`. Live smoke on public URL confirmed: POST /api/auth/register 200, POST /api/auth/login 200, POST /api/billing/create-checkout-session (with Origin header) 200 returning a checkout.stripe.com URL + session_id, GET /api/stats/export for non-premium user returns 402 as expected, GET /api/stats/absence returns 200 with the rolling window fields (total_days_absent, last_12_months_days, last_5_years_days, max_rolling_12_months_days, worst_rolling_window, ilr, citizenship). Backend .err.log shows only INFO-level Stripe/httpx/uvicorn traffic - zero unhandled exceptions during the runs.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_checkout_url_resolution.py",
+    "/app/backend/tests/test_uk_visas_api.py",
+    "/app/backend/tests/test_info_govuk.py",
+    "/app/backend/tests/test_rolling_absence.py",
+    "/app/backend/tests/test_regression_probes.py",
+    "/app/backend/tests/conftest.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "None required - backend is clean and the frontend api.ts fix is correct.",
+    "(Carry-over, non-blocking) server.py is >1000 lines; consider extracting billing/stats/info/reminders into routers/ modules.",
+    "(Optional hardening) Persist processed Stripe event ids in a webhook_events collection for explicit webhook idempotency."
+  ],
+  "critical_code_review_comments": [
+    "/app/frontend/src/lib/api.ts exportCsv fix is correct: async function awaits getToken() before building the Authorization header, exactly matching the pattern used in csvDownload.ts. Return type is Promise<Response>. No regression risk.",
+    "csvDownload.ts (the actual user-facing path) was already awaiting getToken() correctly - the exportCsv helper fix is a correctness/defensive change for any future callers.",
+    "conftest.py updated to prepend /app to sys.path so `from backend import server` resolves regardless of pytest invocation cwd. Fixes 3 module-not-found errors previously encountered under certain PYTHONPATH conditions; live-URL tests unaffected."
+  ],
+  "updated_files": [
+    "/app/backend/tests/conftest.py (added sys.path bootstrap so in-process tests can `from backend import server` regardless of cwd - infrastructure only, no functional change)"
+  ],
+  "success_rate": {"backend": "100% (65/65 pytest)", "frontend": "not tested (backend-only request; static code review of api.ts confirmed the fix is correct)"},
+  "seed_data_creation": "Smoke test registered one throwaway user qa+smoke+<uuid>@example.com; test suite creates per-class users via /api/auth/register with UUID-suffixed emails. No production data touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend coverage stable at 65 tests across 5 files. Frontend fix at api.ts:220-225 is a static async correctness change - no behavioral change expected since csvDownload.ts (the user-facing path) already awaited the token. If future work adds callers of api.exportCsv, ensure they `await` the returned Promise<Response>. Also note conftest.py now bootstraps /app onto sys.path for in-process TestClient tests in test_checkout_url_resolution.py.",
+  "rca_of_issue": "N/A - regression validation only. The frontend bug (unawaited getToken() in exportCsv) would have surfaced as a 401/invalid-token response from /api/stats/export whenever anything called api.exportCsv(), since `Bearer [object Promise]` is a malformed header value. Fix is trivial and correct; verified backend is unaffected."
+}

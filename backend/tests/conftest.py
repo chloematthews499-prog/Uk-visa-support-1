@@ -1,8 +1,15 @@
 """Shared fixtures for UK Visas backend tests."""
 import os
+import sys
 import uuid
 import requests
 import pytest
+
+# Ensure `/app` is on sys.path so `from backend import server` works
+# regardless of pytest invocation cwd.
+_APP_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _APP_ROOT not in sys.path:
+    sys.path.insert(0, _APP_ROOT)
 
 BASE_URL = os.environ.get(
     "EXPO_PUBLIC_BACKEND_URL",
