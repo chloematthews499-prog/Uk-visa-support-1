@@ -193,6 +193,7 @@ export const api = {
   login: (email: string, password: string) =>
     request<AuthResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   me: () => request<User>("/auth/me"),
+  deleteAccount: () => request<{ status: string }>("/auth/me", { method: "DELETE" }),
 
   // Visas
   listVisas: () => request<Visa[]>("/visas"),

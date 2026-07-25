@@ -1,0 +1,37 @@
+{
+  "summary": "DELETE /api/auth/me account-deletion feature verified end-to-end. Full pytest suite: 83 passed, 1 documented skip (was 72/72 baseline → 11 new probes added, all green). Verified: 200 with {\"status\":\"deleted\"}, JWT rejected post-delete, email fully released for re-registration, old password login fails, missing/invalid tokens → 401, absence stats returns 401 (not 500) with dead token, cross-user data isolation intact, direct-DB purge confirmed across users/visas/trips/documents/devices collections, push device rows deleted, Stripe cleanup graceful when no customer_id and when customer_id is bogus (real Stripe SDK raises → swallowed).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_delete_account.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py:651-683 — endpoint correctly requires auth via Depends(get_current_user), which returns 401 for missing/invalid/deleted-user tokens. Good.",
+    "Stripe cleanup wrapped in try/except at BOTH list and per-subscription delete levels; failures are logged and swallowed. Meets the best-effort requirement.",
+    "Purge order is safe: Stripe first (external, non-blocking), then app collections, then users. Even if Mongo fails mid-way, external state (Stripe) has already been cleaned.",
+    "Small suggestion (non-blocking): consider also purging /api/info_cache lookups if any user-scoped caches existed; currently info_cache is global, so nothing to clean.",
+    "server.py is now 1151 lines and still uses deprecated @app.on_event lifecycle hooks (also flagged in iteration_7). Not caused by this feature but continues to accumulate; recommend a future refactor to split modules and adopt FastAPI lifespan handlers."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_delete_account.py (new — 11 active probes, 1 documented skip)"
+  ],
+  "success_rate": {
+    "backend": "100% (83/83 executed; 1 documented skip)",
+    "frontend": "not tested (backend-only request)"
+  },
+  "seed_data_creation": "Each test registers a fresh unique user via /api/auth/register. Two probes seed a user + one visa directly via pymongo (sync) to inject a stripe_customer_id and exercise the Stripe error path. All test artifacts are self-cleaning: deleted users cascade-purge their own data, and User B (kept alive in the isolation test) is deleted at the end.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Delete-account feature is stable. New baseline: 83 backend tests pass (+11 vs. previous 72). test_delete_account.py covers: (a) 200 + {status:deleted}, (b) token invalidation post-delete, (c) email re-registration allowed, (d) old-password login blocked, (e) unauth/invalid-token → 401, (f) stats/absence → 401 (not 500) with dead token, (g) cross-user data isolation + direct-DB purge count assertions, (h) push device row purge, (i) delete succeeds with no stripe_customer_id, (j) delete succeeds with bogus stripe_customer_id (real Stripe SDK error swallowed). One skip: in-process mocking of stripe.Subscription.delete against out-of-process supervisor server is not effective — graceful degradation is instead exercised via the bogus-customer probe. server.py deprecated on_event hooks still present (pre-existing).",
+  "rca_of_issue": "N/A — feature works as designed."
+}

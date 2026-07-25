@@ -648,6 +648,41 @@ async def me(user: dict = Depends(get_current_user)):
     )
 
 
+@api.delete("/auth/me")
+async def delete_account(user: dict = Depends(get_current_user)):
+    """
+    Permanently delete the authenticated user's account and all associated data.
+    Required for iOS App Store compliance (Guideline 5.1.1(v)).
+
+    Purges: user record, visas, trips, documents, push device tokens.
+    Also attempts to cancel any active Stripe subscription (best-effort).
+    """
+    user_id = user["id"]
+
+    # Best-effort Stripe cleanup — cancel active subscription if we have one
+    stripe_customer_id = user.get("stripe_customer_id")
+    if stripe_customer_id and STRIPE_API_KEY:
+        try:
+            subs = stripe.Subscription.list(customer=stripe_customer_id, status="active", limit=10)
+            for sub in subs.data:
+                try:
+                    stripe.Subscription.delete(sub.id)
+                except Exception as e:
+                    logger.warning(f"Stripe subscription cancel failed for {sub.id}: {e}")
+        except Exception as e:
+            logger.warning(f"Stripe subscription list failed during delete for user {user_id}: {e}")
+
+    # Purge all app data
+    await db.visas.delete_many({"user_id": user_id})
+    await db.trips.delete_many({"user_id": user_id})
+    await db.documents.delete_many({"user_id": user_id})
+    await db.devices.delete_many({"user_id": user_id})
+    await db.users.delete_one({"id": user_id})
+
+    logger.info(f"Account deleted: user_id={user_id}")
+    return {"status": "deleted"}
+
+
 # Visas
 @api.get("/visas", response_model=List[VisaPublic])
 async def list_visas(user: dict = Depends(get_current_user)):
