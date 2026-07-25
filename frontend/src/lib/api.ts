@@ -105,7 +105,21 @@ export interface AbsenceStats {
   total_days_absent: number;
   last_12_months_days: number;
   last_5_years_days: number;
-  ilr: { max_per_year: number; used: number; remaining: number; on_track: boolean };
+  max_rolling_12_months_days: number;
+  worst_rolling_window?: {
+    start: string | null;
+    end: string | null;
+    days: number;
+  };
+  ilr: {
+    max_per_year: number;
+    used: number;
+    used_last_12_months?: number;
+    remaining: number;
+    on_track: boolean;
+    worst_window_start?: string | null;
+    worst_window_end?: string | null;
+  };
   citizenship: {
     max_12_months: number;
     used_12_months: number;

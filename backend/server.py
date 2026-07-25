@@ -243,6 +243,56 @@ def trip_overlap_days(dep: date, ret: Optional[date], window_start: date, window
     return (end - start).days + 1
 
 
+def max_rolling_12_month_absence(trips: list, until: date) -> dict:
+    """
+    Compute the maximum days absent from the UK across ANY rolling 12-month
+    window ending on or before `until`. This matches the strict UKVI rule for
+    ILR: "no more than 180 days in any 12-month period" during the qualifying
+    period.
+
+    Returns dict with:
+      - max_days: the maximum absence found in any rolling 12-month window
+      - window_end: date the worst window ended (ISO string) or None
+      - window_start: date the worst window started (ISO string) or None
+
+    Algorithm: absence in [d-365, d] as a function of d changes only when a
+    trip endpoint enters/leaves the window. Its local maxima therefore occur
+    at trip return dates (or `until` for ongoing/recent trips). We evaluate
+    the window sum at each candidate anchor and take the largest.
+    """
+    if not trips:
+        return {"max_days": 0, "window_end": None, "window_start": None}
+
+    # Candidate window-end anchors: each trip's return date (or `until` if
+    # the trip is ongoing), plus `until` itself to include the latest window.
+    anchors: set = {until}
+    for t in trips:
+        ret = parse_date(t["return_date"]) if t.get("return_date") else until
+        # clamp: no anchor beyond `until` (can't evaluate future rolling windows)
+        if ret > until:
+            ret = until
+        anchors.add(ret)
+
+    best_days = 0
+    best_anchor: Optional[date] = None
+    for anchor in sorted(anchors):
+        window_start = anchor - timedelta(days=364)  # 365-day inclusive window
+        days_in_window = 0
+        for t in trips:
+            dep = parse_date(t["departure_date"])
+            ret = parse_date(t["return_date"]) if t.get("return_date") else until
+            days_in_window += trip_overlap_days(dep, ret, window_start, anchor)
+        if days_in_window > best_days:
+            best_days = days_in_window
+            best_anchor = anchor
+
+    return {
+        "max_days": best_days,
+        "window_end": best_anchor.isoformat() if best_anchor else None,
+        "window_start": (best_anchor - timedelta(days=364)).isoformat() if best_anchor else None,
+    }
+
+
 async def calculate_absence_stats(user_id: str) -> dict:
     today = date.today()
     year_ago = today - timedelta(days=365)
@@ -261,15 +311,29 @@ async def calculate_absence_stats(user_id: str) -> dict:
         last_12 += trip_overlap_days(dep, ret, year_ago, today)
         last_5y += trip_overlap_days(dep, ret, five_years_ago, today)
 
+    # Strict UKVI rolling 12-month check for ILR: any 12-month window across
+    # the user's entire trip history must not exceed 180 days.
+    rolling = max_rolling_12_month_absence(trips, today)
+    worst_12 = rolling["max_days"]
+
     return {
         "total_days_absent": total,
         "last_12_months_days": last_12,
         "last_5_years_days": last_5y,
+        "max_rolling_12_months_days": worst_12,
+        "worst_rolling_window": {
+            "start": rolling["window_start"],
+            "end": rolling["window_end"],
+            "days": worst_12,
+        },
         "ilr": {
             "max_per_year": ILR_MAX_DAYS_PER_YEAR,
-            "used": last_12,
-            "remaining": max(0, ILR_MAX_DAYS_PER_YEAR - last_12),
-            "on_track": last_12 <= ILR_MAX_DAYS_PER_YEAR,
+            "used": worst_12,
+            "used_last_12_months": last_12,
+            "remaining": max(0, ILR_MAX_DAYS_PER_YEAR - worst_12),
+            "on_track": worst_12 <= ILR_MAX_DAYS_PER_YEAR,
+            "worst_window_start": rolling["window_start"],
+            "worst_window_end": rolling["window_end"],
         },
         "citizenship": {
             "max_12_months": CITIZENSHIP_MAX_DAYS_12_MONTHS,
@@ -793,11 +857,18 @@ async def get_reminders(user: dict = Depends(get_current_user)):
             })
     absence = await calculate_absence_stats(user["id"])
     if not absence["ilr"]["on_track"]:
+        worst = absence["ilr"].get("used", absence["last_12_months_days"])
+        window_end = absence["ilr"].get("worst_window_end")
+        body = (
+            f"You had {worst} days outside the UK in a 12-month window"
+            f"{' ending ' + window_end if window_end else ''}. "
+            "UKVI allows up to 180 days in any rolling 12 months."
+        )
         reminders.append({
             "id": "ilr-risk",
             "severity": "critical",
             "title": "ILR eligibility at risk",
-            "body": f"You've been outside the UK for {absence['last_12_months_days']} days in the last 12 months",
+            "body": body,
             "date": today.isoformat(),
         })
     if not absence["citizenship"]["on_track"]:

@@ -583,13 +583,20 @@ function AbsenceTab({
 
         <AbsenceMetric
           title="ILR Eligibility"
-          rule="Max 180 days per year outside UK"
+          rule="Max 180 days in any rolling 12-month window"
           used={absence.ilr.used}
           remaining={absence.ilr.remaining}
           max={absence.ilr.max_per_year}
           onTrack={absence.ilr.on_track}
-          unit="This year"
+          unit="Worst 12-month window"
         />
+        {absence.worst_rolling_window?.end && absence.max_rolling_12_months_days > 0 && (
+          <Text style={absenceStyles.windowHint} testID="absence-worst-window-hint">
+            {absence.worst_rolling_window.days === absence.last_12_months_days
+              ? `Peak includes the last 12 months (ending ${absence.worst_rolling_window.end}).`
+              : `Peak window: ${absence.worst_rolling_window.start} → ${absence.worst_rolling_window.end}. Last 12 months: ${absence.last_12_months_days} days.`}
+          </Text>
+        )}
         <View style={{ height: 16 }} />
         <AbsenceMetric
           title="Citizenship Eligibility"
@@ -1105,5 +1112,12 @@ const absenceStyles = StyleSheet.create({
     borderRadius: 14,
     padding: 12,
     marginVertical: 16,
+  },
+  windowHint: {
+    color: colors.mutedText,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 8,
+    fontStyle: "italic",
   },
 });

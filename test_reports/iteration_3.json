@@ -1,0 +1,38 @@
+{
+  "summary": "Backend testing of the new strict UKVI rolling 12-month absence calculator is complete. 13/13 new tests in test_rolling_absence.py PASSED, and full-suite regression is 45/45 PASSED (100%). Verified end-to-end via a fresh registered user + two trips (India 2023-01-01→2023-04-10 = 100d, USA 2023-08-01→2023-11-08 = 100d): GET /api/stats/absence returns max_rolling_12_months_days=200 with worst_rolling_window={start:'2022-11-09', end:'2023-11-08', days:200}; ilr.used=200, ilr.on_track=false, ilr.remaining=0, ilr.worst_window_start/end populated as ISO strings; last_12_months_days=0 as expected (both trips are old); citizenship.used_12_months=0=last_12_months_days and citizenship.used_5_years=200 (both trips fall within 5y window from 2026-07-25) — confirms citizenship still uses FIXED (not rolling) windows. GET /api/reminders emits the ilr-risk reminder with severity=critical and body 'You had 200 days outside the UK in a 12-month window ending 2023-11-08. UKVI allows up to 180 days in any rolling 12 months.' — mentions both the peak day count (200) and the rolling window end date. Regression endpoints /api/stats/timeline, /api/stats/eligibility, /api/visas, /api/trips, /api/config all return 200. Prior 32-test suite (auth, visas, trips, docs, stats, reminders, push, billing, info.gov.uk) still passes unchanged.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_rolling_absence.py",
+    "/app/backend/tests/conftest.py",
+    "/app/test_reports/pytest/pytest_rolling_absence.xml",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "No code changes required — rolling 12-month absence feature is fully working and matches the review-request acceptance criteria.",
+    "Frontend testing was skipped per request; main agent will manually verify the Absence tab in dashboard.tsx (should show max_rolling_12_months_days and worst_rolling_window.start/end)."
+  ],
+  "critical_code_review_comments": [
+    "max_rolling_12_month_absence in server.py (~L246) uses the trip-return-anchor optimisation — correct because within any interval between two anchors the windowed sum is monotonic non-increasing as the window slides forward (an anchor drops out only at its return_date+365). Verified numerically for the 2-trip case (peak 200, window 2022-11-09 to 2023-11-08 inclusive).",
+    "Window length is 365 days inclusive (start = anchor - 364d). This matches the UKVI 'any 12-month period' rule as commonly interpreted; if strict-calendar semantics are ever needed, the ±1 day boundary could be revisited — non-blocking.",
+    "server.py is 1089 lines — same pre-existing observation from iteration_2. Consider extracting stats/reminders into routers/. Not blocking.",
+    "ilr.remaining is clamped to 0 via max(0, 180 - worst_12) which is correct for the over-budget case tested here."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_rolling_absence.py (new)"
+  ],
+  "success_rate": {"backend": "100% (45/45 pytest)", "frontend": "not tested (per request)"},
+  "seed_data_creation": "Tests register fresh users each run with unique emails (qa_rolling_<uuid>@example.com) and create 2 trips. No seed data or shared fixtures modified. No cleanup implemented — test users accumulate in the DB but are namespaced by unique UUID emails.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rolling-window absence backend is stable. New endpoint response fields added to /api/stats/absence: max_rolling_12_months_days (int), worst_rolling_window {start, end, days} — start/end are inclusive ISO dates spanning 365 days; ilr.used now = max_rolling_12_months_days; ilr.worst_window_start / worst_window_end mirror worst_rolling_window; ilr.used_last_12_months preserves the old fixed-window number for backwards-compat; citizenship section is UNCHANGED (still uses fixed 12mo and 5y windows). If the frontend Absence tab is later tested, dashboard.tsx should show max_rolling_12_months_days as the primary ILR figure and reference worst_rolling_window.start / .end for the peak-window banner.",
+  "rca_of_issue": "N/A — this iteration validates a new feature, no bug to RCA."
+}
