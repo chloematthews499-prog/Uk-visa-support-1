@@ -3,7 +3,7 @@
  */
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
@@ -26,11 +26,17 @@ const VISA_OPTIONS: { value: VisaType; label: string; slug?: string }[] = [
 
 export default function AddVisa() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ person?: string }>();
   const [visaType, setVisaType] = useState<VisaType>("skilled_worker");
   const [visaTrack, setVisaTrack] = useState<VisaTrack>("exceptional_talent");
+  const [person, setPerson] = useState<string>((params.person as string) || "Me");
+  const [customPerson, setCustomPerson] = useState("");
+  const [country, setCountry] = useState("United Kingdom");
   const [customName, setCustomName] = useState("");
   const [startDate, setStartDate] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
+  const [applicationDate, setApplicationDate] = useState("");
+  const [grantDate, setGrantDate] = useState("");
   const [visaNumber, setVisaNumber] = useState("");
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
@@ -41,6 +47,7 @@ export default function AddVisa() {
     if (!expiryDate.match(/^\d{4}-\d{2}-\d{2}$/)) return "Please select an expiry date";
     if (expiryDate <= startDate) return "Expiry date must be after start date";
     if (visaType === "other" && !customName.trim()) return "Please name your visa";
+    if (person === "Custom" && !customPerson.trim()) return "Please enter the family member's name";
     return null;
   };
 
@@ -53,12 +60,17 @@ export default function AddVisa() {
     setError(null);
     setLoading(true);
     try {
+      const finalPerson = person === "Custom" ? customPerson.trim() : person;
       await api.createVisa({
         visa_type: visaType,
         visa_name: visaType === "other" ? customName.trim() : null,
         visa_track: visaType === "global_talent" ? visaTrack : null,
+        person: finalPerson,
+        country: country.trim() || null,
         start_date: startDate,
         expiry_date: expiryDate,
+        application_date: applicationDate || null,
+        grant_date: grantDate || null,
         visa_number: visaNumber.trim() || null,
         notes: notes.trim() || null,
         is_active: true,
@@ -89,6 +101,36 @@ export default function AddVisa() {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.card}>
+            <Text style={styles.label}>Whose visa is this?</Text>
+            <Text style={styles.hint}>Track visas for yourself and family members.</Text>
+            <View style={styles.personRow}>
+              {["Me", "Partner", "Child", "Custom"].map((p) => {
+                const selected = person === p;
+                return (
+                  <Pressable
+                    key={p}
+                    onPress={() => setPerson(p)}
+                    style={[styles.personChip, selected && styles.personChipActive]}
+                    testID={`visa-person-${p.toLowerCase()}`}
+                  >
+                    <Text style={selected ? styles.personChipTextActive : styles.personChipText}>
+                      {p === "Custom" ? "Other" : p}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {person === "Custom" && (
+              <FormInput
+                label="Family member name"
+                value={customPerson}
+                onChangeText={setCustomPerson}
+                placeholder="e.g. Anna"
+                testID="visa-custom-person"
+              />
+            )}
+            <View style={{ height: 8 }} />
+
             <Text style={styles.label}>Visa type</Text>
             <Text style={styles.hint}>Tap a type to select. Tap the <Text style={{ fontWeight: "700" }}>(i)</Text> to read the official gov.uk requirements.</Text>
             <View style={styles.chipGrid}>
@@ -181,6 +223,27 @@ export default function AddVisa() {
               testID="visa-expiry-date"
               minDate={startDate || undefined}
             />
+            <DatePickerField
+              label="Application date (optional)"
+              value={applicationDate}
+              onChange={setApplicationDate}
+              placeholder="Tap to select"
+              testID="visa-application-date"
+            />
+            <DatePickerField
+              label="Grant date (optional)"
+              value={grantDate}
+              onChange={setGrantDate}
+              placeholder="Tap to select"
+              testID="visa-grant-date"
+            />
+            <FormInput
+              label="Country (optional)"
+              value={country}
+              onChangeText={setCountry}
+              placeholder="United Kingdom"
+              testID="visa-country"
+            />
             <FormInput
               label="Visa / BRP number (optional)"
               value={visaNumber}
@@ -258,6 +321,21 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   error: { color: colors.dangerRed, marginTop: 8 },
+  personRow: { flexDirection: "row", gap: 8, marginBottom: 12, flexWrap: "wrap" },
+  personChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 999,
+    backgroundColor: colors.inputBg,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+  },
+  personChipActive: {
+    backgroundColor: colors.accentIndigo,
+    borderColor: colors.accentIndigo,
+  },
+  personChipText: { color: colors.primaryText, fontWeight: "600" },
+  personChipTextActive: { color: "#FFFFFF", fontWeight: "700" },
   trackBox: {
     marginBottom: 4,
     paddingTop: 4,

@@ -1,0 +1,34 @@
+{
+  "summary": "Verified Premium Overhaul Phase 1-3 backend changes end-to-end. Full pytest suite is now 101 passed / 1 skipped (up from 83 pass / 1 skip). Added 18 new probes in /app/backend/tests/test_premium_overhaul.py covering multi-visa per person, backwards compat for legacy visas without a person field, GET /api/immigration/summary (all 4 status keys, groups ordering with Me first, travel rollup), POST /api/stats/absence/simulate (ok/danger verdicts, invalid dates 400, auth required, non-persistence), and the new /api/stats/export CSV format (UTF-8 BOM, DD/MM/YYYY UK dates, CRLF endings, comma quoting, escaped double quotes, Content-Disposition, non-premium 402). Fixed 2 pre-existing regression tests that asserted the OLD CSV header format (test_uk_visas_api.py::TestBilling::test_webhook_toggles_premium and test_regression_probes.py::TestBillingExtras::test_webhook_idempotent_and_csv_export) — they now assert the new BOM-prefixed 'Destination,Departure,Return,Days,Reason,Notes' header. No functional regressions found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_premium_overhaul.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py L976: `trip_days` for the simulator is computed via trip_overlap_days against a huge window ending 10 years in the future — this works but is slightly indirect; consider `(ret - dep).days + 1` for clarity.",
+    "server.py L1127: CSV escape collapses embedded newlines in notes to spaces. That's a defensible choice (Excel-friendly), but the review request mentioned 'embedded newlines' as a quoting case — the current implementation strips them rather than quoting them. Behaviour is safe; just flagging the deviation from the request wording.",
+    "server.py L1345/L1356: FastAPI on_event startup/shutdown handlers are deprecated. Not blocking, but worth migrating to lifespan events at some point."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_premium_overhaul.py (new)",
+    "/app/backend/tests/test_uk_visas_api.py (updated CSV header assertion)",
+    "/app/backend/tests/test_regression_probes.py (updated CSV format assertions)"
+  ],
+  "success_rate": {"backend": "100% (101 passed, 1 skipped)", "frontend": "n/a (backend-only review)"},
+  "seed_data_creation": "Test users are registered per-test with unique emails (qa_prem_<uuid>@example.com). Trips/visas prefixed with TEST_ and cleaned up. One test inserts a legacy visa (no `person` field) directly via pymongo and deletes it in the same test.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Premium Overhaul Phase 1-3 baseline is 101 passed / 1 skipped. The new probes live in /app/backend/tests/test_premium_overhaul.py and cover: multi-visa per person, /api/immigration/summary, /api/stats/absence/simulate, and the new CSV export format. If the CSV header or field order changes again, update both test_uk_visas_api.py::TestBilling::test_webhook_toggles_premium and test_regression_probes.py::TestBillingExtras::test_webhook_idempotent_and_csv_export as well as the two premium_overhaul CSV tests.",
+  "rca_of_issue": "N/A — verification pass. All requested Phase 1-3 behaviours are implemented correctly:\n  * Multi-visa per person: POST /api/visas only deactivates other visas belonging to the same person; Me + Partner can each have their own active visa concurrently. PATCH mirrors the same behaviour.\n  * Backwards compat: A visa inserted without a `person` field is picked up by /api/stats/eligibility as belonging to Me (verified via direct pymongo insert).\n  * /api/immigration/summary returns all documented fields (status, current_visa, next_milestone, travel with max_rolling_12_months_days, groups with Me first, eligibility). All 4 status.key values (no_visa/on_track/attention/warn) reproduced.\n  * /api/stats/absence/simulate returns ok for a 12-day trip with no history, danger with peak_12_month_days_with_trip > 180 when a 15-day trip is added on top of an existing 170-day absence, 400 for return-before-departure, 401 without auth, and does not persist the hypothetical trip.\n  * /api/stats/export returns text/csv; charset=utf-8, starts with \\ufeff BOM, header 'Destination,Departure,Return,Days,Reason,Notes', DD/MM/YYYY dates in body, CRLF line endings, commas in country field are quoted, embedded double quotes are doubled, Content-Disposition attachment with filename uk-visas-travel-history-YYYY-MM-DD.csv, and non-premium still receives 402."
+}

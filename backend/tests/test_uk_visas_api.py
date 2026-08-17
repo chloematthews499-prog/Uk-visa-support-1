@@ -385,7 +385,8 @@ class TestBilling:
         # Now export should work (premium gating lifted)
         r = api_client.get(f"{base_url}/api/stats/export", headers=auth_headers)
         assert r.status_code == 200
-        assert "country,departure_date" in r.text
+        # New CSV format: BOM + Destination,Departure,Return,Days,Reason,Notes
+        assert r.text.startswith("\ufeffDestination,Departure,Return,Days,Reason,Notes")
 
         # Revert via subscription deleted webhook
         event2 = {

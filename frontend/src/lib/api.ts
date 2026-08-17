@@ -63,8 +63,12 @@ export interface Visa {
   visa_type: VisaType;
   visa_name?: string | null;
   visa_track?: VisaTrack | null;
+  person?: string | null;
+  country?: string | null;
   start_date: string;
   expiry_date: string;
+  application_date?: string | null;
+  grant_date?: string | null;
   visa_number?: string | null;
   notes?: string | null;
   is_active: boolean;
@@ -162,6 +166,54 @@ export interface Reminder {
   date: string;
 }
 
+export interface ImmigrationGroupItem extends Visa {
+  status: VisaStatus;
+}
+
+export interface ImmigrationGroup {
+  person: string;
+  visas: ImmigrationGroupItem[];
+}
+
+export interface ImmigrationSummary {
+  status: { key: "on_track" | "warn" | "attention" | "no_visa"; label: string; next_action: string };
+  current_visa: null | {
+    id: string;
+    visa_type: VisaType;
+    visa_name?: string | null;
+    expiry_date: string;
+    start_date: string;
+    days_remaining: number;
+  };
+  next_milestone: null | {
+    type: "ilr";
+    label: string;
+    date: string;
+    days_remaining: number | null;
+  };
+  travel: {
+    total_days: number;
+    last_12_months_days: number;
+    max_rolling_12_months_days: number;
+    ilr_on_track: boolean;
+  };
+  groups: ImmigrationGroup[];
+  eligibility: EligibilityStats;
+  today: string;
+}
+
+export interface PlannedTripResult {
+  verdict: "ok" | "warn" | "danger";
+  headline: string;
+  trip_days: number;
+  peak_12_month_days_with_trip: number;
+  peak_window_start: string | null;
+  peak_window_end: string | null;
+  limit: number;
+  remaining_after_trip: number;
+  advisory: string;
+}
+
 export interface InfoCatalogItem {
   key: string;
   slug: string;
@@ -219,6 +271,9 @@ export const api = {
   // Stats
   absence: () => request<AbsenceStats>("/stats/absence"),
   eligibility: () => request<EligibilityStats>("/stats/eligibility"),
+  immigrationSummary: () => request<ImmigrationSummary>("/immigration/summary"),
+  simulateTrip: (data: { country: string; departure_date: string; return_date: string }) =>
+    request<PlannedTripResult>("/stats/absence/simulate", { method: "POST", body: JSON.stringify(data) }),
   timeline: () => request<{ events: TimelineEvent[] }>("/stats/timeline"),
   reminders: () => request<{ reminders: Reminder[] }>("/reminders"),
   exportCsv: async (): Promise<Response> => {

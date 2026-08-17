@@ -119,8 +119,12 @@ class VisaCreate(BaseModel):
     visa_type: VisaType
     visa_name: Optional[str] = None
     visa_track: Optional[VisaTrack] = None
+    person: Optional[str] = None  # "Me", "Partner", "Child", or a custom family member name
+    country: Optional[str] = None
     start_date: str
     expiry_date: str
+    application_date: Optional[str] = None
+    grant_date: Optional[str] = None
     visa_number: Optional[str] = None
     notes: Optional[str] = None
     is_active: bool = True
@@ -130,8 +134,12 @@ class VisaUpdate(BaseModel):
     visa_type: Optional[VisaType] = None
     visa_name: Optional[str] = None
     visa_track: Optional[VisaTrack] = None
+    person: Optional[str] = None
+    country: Optional[str] = None
     start_date: Optional[str] = None
     expiry_date: Optional[str] = None
+    application_date: Optional[str] = None
+    grant_date: Optional[str] = None
     visa_number: Optional[str] = None
     notes: Optional[str] = None
     is_active: Optional[bool] = None
@@ -142,8 +150,12 @@ class VisaPublic(BaseModel):
     visa_type: VisaType
     visa_name: Optional[str] = None
     visa_track: Optional[VisaTrack] = None
+    person: Optional[str] = None
+    country: Optional[str] = None
     start_date: str
     expiry_date: str
+    application_date: Optional[str] = None
+    grant_date: Optional[str] = None
     visa_number: Optional[str] = None
     notes: Optional[str] = None
     is_active: bool
@@ -198,6 +210,12 @@ class DocumentPublic(BaseModel):
 class RegisterPushBody(BaseModel):
     platform: str
     device_token: str
+
+
+class PlannedTripBody(BaseModel):
+    country: str
+    departure_date: str
+    return_date: str
 
 
 class CheckoutSessionResponse(BaseModel):
@@ -355,11 +373,24 @@ async def calculate_absence_stats(user_id: str) -> dict:
     }
 
 
-async def calculate_eligibility_dates(user_id: str) -> dict:
-    cur = db.visas.find({"user_id": user_id}, {"_id": 0}).sort("start_date", 1)
+async def calculate_eligibility_dates(user_id: str, person: str = "Me") -> dict:
+    """
+    Compute ILR / citizenship eligibility for a given person under this user account.
+    Uses only visas belonging to that person. For "Me", also includes legacy visas
+    that don't have a `person` field set (backwards compat).
+    """
+    if person == "Me":
+        query = {
+            "user_id": user_id,
+            "$or": [{"person": "Me"}, {"person": None}, {"person": {"$exists": False}}],
+        }
+    else:
+        query = {"user_id": user_id, "person": person}
+
+    cur = db.visas.find(query, {"_id": 0}).sort("start_date", 1)
     visas = await cur.to_list(length=100)
     if not visas:
-        return {"has_visa": False}
+        return {"has_visa": False, "person": person}
 
     earliest_start = min(parse_date(v["start_date"]) for v in visas)
     active = next((v for v in visas if v.get("is_active")), visas[-1])
@@ -374,6 +405,7 @@ async def calculate_eligibility_dates(user_id: str) -> dict:
     today = date.today()
     return {
         "has_visa": True,
+        "person": person,
         "active_visa_type": active_type,
         "active_visa_track": active_track,
         "ilr_required_years": ilr_years,
@@ -692,12 +724,18 @@ async def list_visas(user: dict = Depends(get_current_user)):
 
 @api.post("/visas", response_model=VisaPublic)
 async def create_visa(body: VisaCreate, user: dict = Depends(get_current_user)):
+    person = (body.person or "Me").strip() or "Me"
     if body.is_active:
-        await db.visas.update_many({"user_id": user["id"]}, {"$set": {"is_active": False}})
+        # Only one active visa per person (allows different people to each have their own active visa)
+        await db.visas.update_many(
+            {"user_id": user["id"], "person": person},
+            {"$set": {"is_active": False}},
+        )
     doc = {
         "id": str(uuid.uuid4()),
         "user_id": user["id"],
         **body.model_dump(),
+        "person": person,
         "created_at": now_utc(),
     }
     await db.visas.insert_one(doc)
@@ -710,7 +748,13 @@ async def update_visa(visa_id: str, body: VisaUpdate, user: dict = Depends(get_c
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
     if updates.get("is_active") is True:
-        await db.visas.update_many({"user_id": user["id"]}, {"$set": {"is_active": False}})
+        # Only clear active flag for the SAME person, not everyone else's visas
+        existing = await db.visas.find_one({"id": visa_id, "user_id": user["id"]}, {"person": 1})
+        target_person = (updates.get("person") or (existing or {}).get("person") or "Me")
+        await db.visas.update_many(
+            {"user_id": user["id"], "person": target_person, "id": {"$ne": visa_id}},
+            {"$set": {"is_active": False}},
+        )
     res = await db.visas.update_one({"id": visa_id, "user_id": user["id"]}, {"$set": updates})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Visa not found")
@@ -821,6 +865,140 @@ async def get_absence_stats(user: dict = Depends(get_current_user)):
 @api.get("/stats/eligibility")
 async def get_eligibility(user: dict = Depends(get_current_user)):
     return await calculate_eligibility_dates(user["id"])
+
+
+@api.get("/immigration/summary")
+async def immigration_summary(user: dict = Depends(get_current_user)):
+    """
+    Consolidated overview for the Premium dashboard: grouped visas by person,
+    the primary person's eligibility, absence stats, and a headline status.
+    """
+    cur = db.visas.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("start_date", -1)
+    visas = await cur.to_list(length=200)
+
+    # Group by person (default legacy visas to "Me")
+    from collections import OrderedDict
+    groups: "OrderedDict[str, list]" = OrderedDict()
+    # Ensure "Me" appears first even if empty
+    groups["Me"] = []
+    for v in visas:
+        p = v.get("person") or "Me"
+        groups.setdefault(p, []).append({**v, "status": visa_status(v)})
+
+    absence = await calculate_absence_stats(user["id"])
+    eligibility = await calculate_eligibility_dates(user["id"], person="Me")
+
+    # Headline status
+    today = date.today()
+    me_visas = groups.get("Me", [])
+    active_me = next((v for v in me_visas if v.get("is_active")), me_visas[0] if me_visas else None)
+
+    status_key = "on_track"
+    status_label = "You're on track"
+    next_action = "Nothing required right now"
+
+    if not active_me:
+        status_key = "no_visa"
+        status_label = "Add your visa to get started"
+        next_action = "Tap + Add Visa to begin tracking"
+    else:
+        s = active_me["status"]
+        if s.get("is_expired"):
+            status_key = "attention"
+            status_label = "Action needed"
+            next_action = "Your visa has expired — speak to an immigration adviser"
+        elif s.get("days_remaining", 999) < 30:
+            status_key = "attention"
+            status_label = "Action needed"
+            next_action = f"Renew your visa (expires in {s['days_remaining']} days)"
+        elif s.get("renewal_window_open"):
+            status_key = "warn"
+            status_label = "Renewal window open"
+            next_action = "You can now apply for your visa renewal"
+        elif not absence["ilr"]["on_track"]:
+            status_key = "warn"
+            status_label = "Absence limit exceeded"
+            next_action = f"You spent {absence['ilr']['used']} days abroad in a rolling 12-month window"
+
+    return {
+        "status": {"key": status_key, "label": status_label, "next_action": next_action},
+        "current_visa": active_me and {
+            "id": active_me["id"],
+            "visa_type": active_me["visa_type"],
+            "visa_name": active_me.get("visa_name"),
+            "expiry_date": active_me["expiry_date"],
+            "start_date": active_me["start_date"],
+            "days_remaining": active_me["status"]["days_remaining"],
+        },
+        "next_milestone": eligibility.get("ilr_eligible_date") and {
+            "type": "ilr",
+            "label": "ILR eligibility",
+            "date": eligibility["ilr_eligible_date"],
+            "days_remaining": eligibility["ilr_days_remaining"],
+        },
+        "travel": {
+            "total_days": absence["total_days_absent"],
+            "last_12_months_days": absence["last_12_months_days"],
+            "max_rolling_12_months_days": absence["max_rolling_12_months_days"],
+            "ilr_on_track": absence["ilr"]["on_track"],
+        },
+        "groups": [{"person": person, "visas": items} for person, items in groups.items()],
+        "eligibility": eligibility,
+        "today": today.isoformat(),
+    }
+
+
+@api.post("/stats/absence/simulate")
+async def simulate_absence(body: PlannedTripBody, user: dict = Depends(get_current_user)):
+    """
+    Simulate the effect of a planned future trip on absence limits.
+    Adds the hypothetical trip to the user's existing trips and reruns the
+    rolling 12-month check. Does NOT persist any data.
+    """
+    # Validate dates
+    try:
+        dep = parse_date(body.departure_date)
+        ret = parse_date(body.return_date)
+    except Exception:
+        raise HTTPException(400, "Invalid date. Use YYYY-MM-DD.")
+    if ret < dep:
+        raise HTTPException(400, "Return date can't be before departure date.")
+
+    cur = db.trips.find({"user_id": user["id"]}, {"_id": 0})
+    real_trips = await cur.to_list(length=1000)
+    hypothetical = {"departure_date": body.departure_date, "return_date": body.return_date, "country": body.country}
+    combined = real_trips + [hypothetical]
+
+    # Anchor the rolling window at the later of "today" and the planned return date.
+    anchor = max(date.today(), ret)
+    rolling = max_rolling_12_month_absence(combined, anchor)
+
+    trip_days = trip_overlap_days(dep, ret, date(1900, 1, 1), date.today() + timedelta(days=365 * 10))
+    peak_days = rolling["max_days"]
+    limit = ILR_MAX_DAYS_PER_YEAR
+    remaining = max(0, limit - peak_days)
+
+    if peak_days > limit:
+        verdict = "danger"
+        headline = "This trip would push you over the 180-day limit"
+    elif peak_days > limit * 0.8:
+        verdict = "warn"
+        headline = "This trip is close to the 180-day limit"
+    else:
+        verdict = "ok"
+        headline = "Within your current tracked allowance"
+
+    return {
+        "verdict": verdict,
+        "headline": headline,
+        "trip_days": trip_days,
+        "peak_12_month_days_with_trip": peak_days,
+        "peak_window_start": rolling["window_start"],
+        "peak_window_end": rolling["window_end"],
+        "limit": limit,
+        "remaining_after_trip": remaining,
+        "advisory": "Estimates only. Please verify current UKVI rules at gov.uk before booking travel.",
+    }
 
 
 @api.get("/stats/timeline")
@@ -935,16 +1113,47 @@ async def export_csv(user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=402, detail="Premium subscription required")
     cur = db.trips.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("departure_date", -1)
     trips = await cur.to_list(length=10000)
-    lines = ["country,departure_date,return_date,days_absent,reason,notes"]
+
+    def _fmt_uk(iso: Optional[str]) -> str:
+        if not iso:
+            return ""
+        try:
+            d = parse_date(iso)
+            return f"{d.day:02d}/{d.month:02d}/{d.year:04d}"
+        except Exception:
+            return iso
+
+    def _csv_escape(val: str) -> str:
+        val = (val or "").replace("\r", " ").replace("\n", " ")
+        if any(ch in val for ch in [",", '"', "\n"]):
+            val = '"' + val.replace('"', '""') + '"'
+        return val
+
+    # UTF-8 BOM so Excel opens as UTF-8 without garbling special characters
+    header = "Destination,Departure,Return,Days,Reason,Notes"
+    lines = [header]
     for t in trips:
         dep = parse_date(t["departure_date"])
         ret = parse_date(t["return_date"]) if t.get("return_date") else None
         days = trip_overlap_days(dep, ret, date(1900, 1, 1), date.today())
-        notes = (t.get("notes") or "").replace(",", " ").replace("\n", " ")
-        reason = (t.get("reason") or "").replace(",", " ")
-        lines.append(f"{t['country']},{t['departure_date']},{t.get('return_date','')},{days},{reason},{notes}")
+        lines.append(
+            ",".join([
+                _csv_escape(t.get("country", "")),
+                _fmt_uk(t.get("departure_date")),
+                _fmt_uk(t.get("return_date")),
+                str(days),
+                _csv_escape(t.get("reason") or ""),
+                _csv_escape(t.get("notes") or ""),
+            ])
+        )
+    body = "\ufeff" + "\r\n".join(lines) + "\r\n"
     from fastapi.responses import Response
-    return Response(content="\n".join(lines), media_type="text/csv")
+    filename = f"uk-visas-travel-history-{date.today().isoformat()}.csv"
+    return Response(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # Push notifications

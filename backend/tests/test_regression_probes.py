@@ -227,16 +227,18 @@ class TestBillingExtras:
         assert tr.status_code == 200
         tid = tr.json()["id"]
 
-        # CSV should now include header + at least 1 data row
+        # CSV should now include header + at least 1 data row (new format)
         r = user_a["session"].get(f"{BASE_URL}/api/stats/export")
         assert r.status_code == 200
-        lines = r.text.splitlines()
-        assert lines[0] == "country,departure_date,return_date,days_absent,reason,notes"
+        # UTF-8 BOM prefix + new header row
+        assert r.text.startswith("\ufeffDestination,Departure,Return,Days,Reason,Notes")
+        # CRLF line endings
+        assert "\r\n" in r.text
+        lines = r.text.split("\r\n")
+        # strip BOM
+        header = lines[0].lstrip("\ufeff")
+        assert header == "Destination,Departure,Return,Days,Reason,Notes"
         assert any("TEST_CSV_FR" in ln for ln in lines[1:]), r.text
-        # commas & newlines in notes must have been sanitised
-        assert all(ln.count(",") == 5 for ln in lines[1:] if ln), (
-            f"CSV row must have exactly 5 commas, got: {lines}"
-        )
 
         # Revert premium
         rev = {

@@ -34,11 +34,13 @@ import {
   Settings,
   Sparkles,
   Trash2,
+  UserPlus,
+  Users,
 } from "lucide-react-native";
 
 import { useAuth } from "@/src/context/AuthContext";
 import { colors } from "@/src/lib/theme";
-import { api, AbsenceStats, EligibilityStats, Reminder, TimelineEvent, Trip, Visa, visaTypeLabel } from "@/src/lib/api";
+import { api, AbsenceStats, EligibilityStats, ImmigrationSummary, Reminder, TimelineEvent, Trip, Visa, visaTypeLabel } from "@/src/lib/api";
 import { downloadCsvExport } from "@/src/lib/csvDownload";
 import { Card, ChipRow, ProgressBar, StatusPill } from "@/src/components/UI";
 import { LegalFooter } from "@/src/components/LegalFooter";
@@ -46,6 +48,7 @@ import { formatLongDate, formatShortDate } from "@/src/lib/dates";
 
 const TABS = [
   { key: "overview", label: "Overview" },
+  { key: "immigration", label: "Immigration" },
   { key: "absence", label: "Absence" },
   { key: "timeline", label: "Timeline" },
   { key: "documents", label: "Documents" },
@@ -76,6 +79,7 @@ export default function Dashboard() {
   const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [docs, setDocs] = useState<{ id: string; name: string; doc_type: string; created_at: string }[]>([]);
+  const [summary, setSummary] = useState<ImmigrationSummary | null>(null);
   const [tab, setTab] = useState("overview");
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -83,7 +87,7 @@ export default function Dashboard() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [v, t, a, e, tl, rem, d] = await Promise.all([
+      const [v, t, a, e, tl, rem, d, s] = await Promise.all([
         api.listVisas(),
         api.listTrips(),
         api.absence(),
@@ -91,6 +95,7 @@ export default function Dashboard() {
         api.timeline(),
         api.reminders(),
         api.listDocs(),
+        api.immigrationSummary().catch(() => null),
       ]);
       setVisas(v);
       setTrips(t);
@@ -99,6 +104,7 @@ export default function Dashboard() {
       setTimeline(tl.events);
       setReminders(rem.reminders);
       setDocs(d.map((x) => ({ id: x.id, name: x.name, doc_type: x.doc_type, created_at: x.created_at })));
+      setSummary(s);
     } catch (err) {
       console.warn("dashboard load failed", err);
     } finally {
@@ -216,6 +222,14 @@ export default function Dashboard() {
                 onAddTrip={handleAddTrip}
                 onUpgrade={() => router.push("/upgrade")}
                 user={user}
+              />
+            )}
+            {tab === "immigration" && (
+              <ImmigrationTab
+                summary={summary}
+                user={user}
+                onAddVisa={(person) => router.push({ pathname: "/add-visa", params: { person } })}
+                onUpgrade={() => router.push("/upgrade")}
               />
             )}
             {tab === "absence" && (
@@ -552,6 +566,204 @@ function TripRow({ trip }: { trip: Trip }) {
   );
 }
 
+function ImmigrationTab({
+  summary,
+  user,
+  onAddVisa,
+  onUpgrade,
+}: {
+  summary: ImmigrationSummary | null;
+  user: { is_premium: boolean } | null;
+  onAddVisa: (person: string) => void;
+  onUpgrade: () => void;
+}) {
+  const [showAddPersonPicker, setShowAddPersonPicker] = useState(false);
+
+  if (!summary) {
+    return <ActivityIndicator color={colors.accentIndigo} />;
+  }
+  const isPremium = !!user?.is_premium;
+  const statusColor = summary.status.key === "on_track" ? colors.successGreen : summary.status.key === "warn" ? colors.warningAmber : summary.status.key === "attention" ? colors.dangerRed : colors.mutedText;
+
+  const totalVisas = summary.groups.reduce((n, g) => n + g.visas.length, 0);
+  const extraPeople = summary.groups.filter((g) => g.person !== "Me" && g.visas.length > 0).length;
+
+  return (
+    <View style={{ gap: 16 }}>
+      {/* Status headline */}
+      <Card testID="immigration-status-card">
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <View style={[immStyles.statusDot, { backgroundColor: statusColor }]} />
+          <Text style={{ fontSize: 20, fontWeight: "800", color: colors.primaryText }}>{summary.status.label}</Text>
+        </View>
+        <Text style={{ color: colors.mutedText, marginTop: 6, lineHeight: 20 }}>{summary.status.next_action}</Text>
+      </Card>
+
+      {/* Family groups */}
+      {summary.groups.map((group) => (
+        <Card key={group.person} testID={`immigration-group-${group.person}`}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Users size={18} color={colors.accentIndigo} />
+              <Text style={{ fontSize: 17, fontWeight: "800", color: colors.primaryText }}>{group.person}</Text>
+            </View>
+            <TouchableOpacity onPress={() => onAddVisa(group.person)} style={styles.addBtnGhost} testID={`immigration-add-visa-${group.person}`}>
+              <Text style={styles.addBtnGhostText}>+ Add visa</Text>
+            </TouchableOpacity>
+          </View>
+          {group.visas.length === 0 ? (
+            <Text style={{ color: colors.mutedText, textAlign: "center", paddingVertical: 12 }}>
+              No visas yet. Tap +Add visa above.
+            </Text>
+          ) : (
+            <View style={{ gap: 10 }}>
+              {group.visas.map((v) => (
+                <View key={v.id} style={immStyles.visaRow}>
+                  <View style={[immStyles.stateChip, v.status.is_expired ? immStyles.stateExpired : v.is_active ? immStyles.stateActive : immStyles.statePrev]}>
+                    <Text style={immStyles.stateChipText}>
+                      {v.status.is_expired ? "Expired" : v.is_active ? "Active" : "Previous"}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontWeight: "700", color: colors.primaryText, fontSize: 15 }}>
+                      {v.visa_name || visaTypeLabel(v.visa_type)}
+                    </Text>
+                    <Text style={{ color: colors.mutedText, fontSize: 12, marginTop: 2 }}>
+                      {v.status.is_expired
+                        ? `Expired ${formatShortDate(v.expiry_date)}`
+                        : v.is_active
+                        ? `Expires ${formatShortDate(v.expiry_date)} · ${v.status.days_remaining} days left`
+                        : `Ended ${formatShortDate(v.expiry_date)}`}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
+        </Card>
+      ))}
+
+      {/* Add family member */}
+      {isPremium ? (
+        <Card testID="immigration-add-family-card">
+          {!showAddPersonPicker ? (
+            <TouchableOpacity onPress={() => setShowAddPersonPicker(true)} style={immStyles.addFamilyBtn} testID="immigration-add-family">
+              <UserPlus size={18} color={colors.accentIndigo} />
+              <Text style={{ color: colors.accentIndigo, fontWeight: "700", fontSize: 15 }}>Add family member</Text>
+            </TouchableOpacity>
+          ) : (
+            <View>
+              <Text style={{ fontWeight: "700", color: colors.primaryText, marginBottom: 10 }}>Add a visa for…</Text>
+              <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+                {["Partner", "Child"].map((p) => (
+                  <TouchableOpacity
+                    key={p}
+                    onPress={() => {
+                      setShowAddPersonPicker(false);
+                      onAddVisa(p);
+                    }}
+                    style={immStyles.familyChoice}
+                    testID={`immigration-add-family-${p}`}
+                  >
+                    <Text style={{ color: colors.primaryText, fontWeight: "600" }}>{p}</Text>
+                  </TouchableOpacity>
+                ))}
+                <TouchableOpacity onPress={() => setShowAddPersonPicker(false)} style={immStyles.familyChoice}>
+                  <Text style={{ color: colors.mutedText, fontWeight: "600" }}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={{ color: colors.mutedText, fontSize: 12, marginTop: 10 }}>
+                Or tap “Custom” on the next screen to enter a specific name.
+              </Text>
+            </View>
+          )}
+          <Text style={{ color: colors.mutedText, fontSize: 12, marginTop: 12, textAlign: "center" }}>
+            {totalVisas} visa{totalVisas === 1 ? "" : "s"} · {extraPeople} extra {extraPeople === 1 ? "person" : "people"} tracked
+          </Text>
+        </Card>
+      ) : (
+        <LockedCard
+          title="Family immigration tracking"
+          body="Track multiple visas and family members in one account. Manage everyone's expiry dates and milestones from a single dashboard."
+          onUpgrade={onUpgrade}
+        />
+      )}
+    </View>
+  );
+}
+
+function LockedCard({ title, body, onUpgrade }: { title: string; body: string; onUpgrade: () => void }) {
+  return (
+    <Card testID={`locked-${title.replace(/\s+/g, "-").toLowerCase()}`}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 8 }}>
+        <View style={immStyles.lockIcon}>
+          <Sparkles size={16} color={colors.accentIndigo} />
+        </View>
+        <Text style={{ fontWeight: "800", color: colors.primaryText, fontSize: 15 }}>🔒 {title}</Text>
+      </View>
+      <Text style={{ color: colors.mutedText, fontSize: 13, lineHeight: 19, marginBottom: 12 }}>{body}</Text>
+      <TouchableOpacity onPress={onUpgrade} style={immStyles.upgradeBtn} testID="locked-upgrade-btn">
+        <Text style={{ color: "#FFFFFF", fontWeight: "800" }}>Unlock with Premium</Text>
+      </TouchableOpacity>
+    </Card>
+  );
+}
+
+const immStyles = StyleSheet.create({
+  statusDot: { width: 12, height: 12, borderRadius: 6 },
+  visaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    backgroundColor: colors.inputBg,
+    borderRadius: 12,
+  },
+  stateChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  stateChipText: { color: "#FFFFFF", fontSize: 11, fontWeight: "800" },
+  stateActive: { backgroundColor: colors.successGreen },
+  stateExpired: { backgroundColor: colors.dangerRed },
+  statePrev: { backgroundColor: colors.mutedText },
+  addFamilyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.accentIndigoSoft,
+    backgroundColor: colors.accentIndigoSoft,
+  },
+  familyChoice: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 999,
+    backgroundColor: colors.inputBg,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+  },
+  lockIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.accentIndigoSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  upgradeBtn: {
+    backgroundColor: colors.accentIndigo,
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: "center",
+  },
+});
+
 function AbsenceTab({
   absence,
   trips,
@@ -565,6 +777,7 @@ function AbsenceTab({
   onUpgrade: () => void;
   user: { is_premium: boolean } | null;
 }) {
+  const router = useRouter();
   if (!absence) {
     return <ActivityIndicator color={colors.accentIndigo} />;
   }
@@ -629,10 +842,19 @@ function AbsenceTab({
       <Card testID="absence-trip-list">
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
           <Text style={{ fontSize: 18, fontWeight: "800", color: colors.primaryText }}>All Trips</Text>
-          <TouchableOpacity onPress={onAddTrip} style={styles.addBtn} testID="absence-add-trip-button">
-            <Plus size={16} color="#FFFFFF" />
-            <Text style={styles.addBtnText}>Add Trip</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <TouchableOpacity
+              onPress={() => router.push("/add-planned-trip")}
+              style={styles.addBtnGhost}
+              testID="absence-planned-trip-button"
+            >
+              <Text style={styles.addBtnGhostText}>+ Planned trip</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={onAddTrip} style={styles.addBtn} testID="absence-add-trip-button">
+              <Plus size={16} color="#FFFFFF" />
+              <Text style={styles.addBtnText}>Add Trip</Text>
+            </TouchableOpacity>
+          </View>
         </View>
         {trips.length === 0 ? (
           <Text style={{ color: colors.mutedText, textAlign: "center", paddingVertical: 16 }}>
@@ -1002,6 +1224,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primaryCta,
   },
   addBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 13 },
+  addBtnGhost: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: colors.accentIndigoSoft,
+  },
+  addBtnGhostText: { color: colors.accentIndigo, fontWeight: "700", fontSize: 12 },
   loadingBox: { paddingVertical: 32, alignItems: "center" },
   dotsRow: { flexDirection: "row", justifyContent: "center", gap: 6, marginTop: 12 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#CBD5E1" },
