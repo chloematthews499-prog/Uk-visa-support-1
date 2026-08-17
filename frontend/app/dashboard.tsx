@@ -1027,8 +1027,18 @@ function ExportCsvButton({ isPremium, onUpgrade }: { isPremium: boolean; onUpgra
     setMsg(null);
     const r = await downloadCsvExport();
     setBusy(false);
-    setMsg(r.ok ? "Downloaded ✓" : r.error || "Failed");
-    setTimeout(() => setMsg(null), 3500);
+    if (r.ok) {
+      if (r.method === "saved" && r.location) {
+        setMsg(`Saved to ${r.location} ✓`);
+      } else if (r.method === "shared") {
+        setMsg("Choose 'Save to Files' or a folder ✓");
+      } else {
+        setMsg("Downloaded ✓");
+      }
+    } else {
+      setMsg(r.error || "Failed");
+    }
+    setTimeout(() => setMsg(null), 5000);
   };
   return (
     <View>
