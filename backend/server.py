@@ -224,6 +224,22 @@ class UserPublic(BaseModel):
     created_at: datetime
 
 
+DEFAULT_REMINDER_DAYS = [30, 60, 90]
+ALLOWED_REMINDER_DAYS = {30, 60, 90, 180}
+
+
+class PreferencesUpdate(BaseModel):
+    reminder_days_advance: Optional[List[int]] = None
+    push_expiry_alerts: Optional[bool] = None
+    push_ilr_alerts: Optional[bool] = None
+
+
+class PreferencesPublic(BaseModel):
+    reminder_days_advance: List[int] = DEFAULT_REMINDER_DAYS
+    push_expiry_alerts: bool = True
+    push_ilr_alerts: bool = True
+
+
 class AuthResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -1316,39 +1332,119 @@ async def get_timeline(user: dict = Depends(get_current_user)):
     return {"events": events}
 
 
+def _sanitize_reminder_days(days: List[int]) -> List[int]:
+    """Filter to allowed values, dedupe, sort descending (largest advance first)."""
+    if not days:
+        return list(DEFAULT_REMINDER_DAYS)
+    filtered = sorted({int(d) for d in days if int(d) in ALLOWED_REMINDER_DAYS}, reverse=True)
+    return filtered or list(DEFAULT_REMINDER_DAYS)
+
+
+@api.get("/preferences", response_model=PreferencesPublic)
+async def get_preferences(user: dict = Depends(get_current_user)):
+    prefs = user.get("preferences") or {}
+    return PreferencesPublic(
+        reminder_days_advance=_sanitize_reminder_days(prefs.get("reminder_days_advance") or DEFAULT_REMINDER_DAYS),
+        push_expiry_alerts=prefs.get("push_expiry_alerts", True),
+        push_ilr_alerts=prefs.get("push_ilr_alerts", True),
+    )
+
+
+@api.patch("/preferences", response_model=PreferencesPublic)
+async def update_preferences(body: PreferencesUpdate, user: dict = Depends(get_current_user)):
+    updates: dict = {}
+    if body.reminder_days_advance is not None:
+        updates["reminder_days_advance"] = _sanitize_reminder_days(body.reminder_days_advance)
+    if body.push_expiry_alerts is not None:
+        updates["push_expiry_alerts"] = bool(body.push_expiry_alerts)
+    if body.push_ilr_alerts is not None:
+        updates["push_ilr_alerts"] = bool(body.push_ilr_alerts)
+    if not updates:
+        raise HTTPException(400, "No preferences supplied")
+    dot = {f"preferences.{k}": v for k, v in updates.items()}
+    await db.users.update_one({"id": user["id"]}, {"$set": dot})
+    fresh = await db.users.find_one({"id": user["id"]}, {"_id": 0, "preferences": 1})
+    prefs = (fresh or {}).get("preferences") or {}
+    return PreferencesPublic(
+        reminder_days_advance=_sanitize_reminder_days(prefs.get("reminder_days_advance") or DEFAULT_REMINDER_DAYS),
+        push_expiry_alerts=prefs.get("push_expiry_alerts", True),
+        push_ilr_alerts=prefs.get("push_ilr_alerts", True),
+    )
+
+
 @api.get("/reminders")
 async def get_reminders(user: dict = Depends(get_current_user)):
     cur = db.visas.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0})
     visas = await cur.to_list(length=100)
     today = date.today()
     reminders = []
+    prefs = user.get("preferences") or {}
+    reminder_days = _sanitize_reminder_days(prefs.get("reminder_days_advance") or DEFAULT_REMINDER_DAYS)
+    max_advance = max(reminder_days) if reminder_days else 30
+
+    def _pick_window(days_remaining: int) -> Optional[int]:
+        """Return the most-relevant reminder window (largest that has been reached)."""
+        for d in reminder_days:  # sorted descending
+            if days_remaining <= d:
+                return d
+        return None
+
     for v in visas:
         s = visa_status(v)
         vname = v.get("visa_name") or v["visa_type"].replace("_", " ").title()
+        person = v.get("person") or "Me"
+        person_prefix = "" if person == "Me" else f"{person}'s "
         if s["is_expired"]:
             reminders.append({
                 "id": f"exp-{v['id']}",
                 "severity": "urgent",
-                "title": f"URGENT: Your {vname} visa has expired",
+                "title": f"URGENT: {person_prefix}{vname} has expired",
                 "body": "Contact an immigration advisor immediately to discuss your options",
                 "date": v["expiry_date"],
             })
-        elif s["days_remaining"] < 30:
+            continue
+        if s["days_remaining"] < 30:
             reminders.append({
                 "id": f"crit-{v['id']}",
                 "severity": "critical",
-                "title": f"{vname} expires in {s['days_remaining']} days",
+                "title": f"{person_prefix}{vname} expires in {s['days_remaining']} days",
                 "body": "Renew immediately to maintain your status",
                 "date": v["expiry_date"],
             })
-        elif s["renewal_window_open"]:
+            # No need to add advance/renewal reminders too — critical covers it.
+            continue
+        # Not expiring urgently — emit renewal-window AND/OR advance-window reminders.
+        if s["renewal_window_open"]:
             reminders.append({
                 "id": f"ren-{v['id']}",
                 "severity": "info",
-                "title": "You can now apply for visa renewal",
-                "body": f"Your {vname} renewal window is open",
+                "title": f"{person_prefix}{vname} renewal window is open",
+                "body": "You can now apply for your visa renewal",
                 "date": s["renewal_window_opens"],
             })
+        picked = _pick_window(s["days_remaining"])
+        if picked is not None:
+            reminders.append({
+                "id": f"adv-{picked}-{v['id']}",
+                "severity": "info" if picked > 30 else "high",
+                "title": f"{person_prefix}{vname} expires in {s['days_remaining']} days",
+                "body": f"You asked us to warn you {picked} days before your visa expires.",
+                "date": v["expiry_date"],
+            })
+
+    # ILR / citizenship advance reminders
+    eligibility = await calculate_eligibility_dates(user["id"])
+    if eligibility.get("ilr_eligible_date") and (eligibility.get("ilr_days_remaining") or 0) > 0:
+        picked = _pick_window(eligibility["ilr_days_remaining"])
+        if picked is not None:
+            reminders.append({
+                "id": f"ilr-adv-{picked}",
+                "severity": "info",
+                "title": f"ILR eligibility in {eligibility['ilr_days_remaining']} days",
+                "body": f"Get your Life in the UK test, English language evidence and continuous residence records ready.",
+                "date": eligibility["ilr_eligible_date"],
+            })
+
     absence = await calculate_absence_stats(user["id"])
     if not absence["ilr"]["on_track"]:
         worst = absence["ilr"].get("used", absence["last_12_months_days"])
@@ -1373,7 +1469,7 @@ async def get_reminders(user: dict = Depends(get_current_user)):
             "body": f"{absence['last_12_months_days']} days outside UK in last 12 months",
             "date": today.isoformat(),
         })
-    return {"reminders": reminders}
+    return {"reminders": reminders, "reminder_days_advance": reminder_days}
 
 
 @api.get("/stats/export")
@@ -1423,6 +1519,238 @@ async def export_csv(user: dict = Depends(get_current_user)):
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+
+@api.get("/stats/report.pdf")
+async def export_pdf_report(user: dict = Depends(get_current_user)):
+    """Premium PDF Immigration Report — a clean printable summary."""
+    if not user.get("is_premium"):
+        raise HTTPException(status_code=402, detail="Premium subscription required")
+
+    # Import inside function so a missing dependency doesn't break other endpoints.
+    from io import BytesIO
+    from reportlab.lib import colors as rl_colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import (
+        SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, KeepTogether,
+    )
+    from reportlab.lib.enums import TA_LEFT, TA_CENTER
+
+    def _fmt(iso: Optional[str]) -> str:
+        if not iso:
+            return "—"
+        try:
+            d = parse_date(iso)
+            return f"{d.day:02d} {d.strftime('%b')} {d.year}"
+        except Exception:
+            return iso
+
+    # Data collection
+    visas_cur = db.visas.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("start_date", -1)
+    visas = await visas_cur.to_list(length=200)
+    trips_cur = db.trips.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("departure_date", -1)
+    trips = await trips_cur.to_list(length=1000)
+    absence = await calculate_absence_stats(user["id"])
+    eligibility = await calculate_eligibility_dates(user["id"])
+    tl = await get_timeline(user)
+    timeline_events = tl["events"]
+
+    # Compute days per trip for the report
+    for t in trips:
+        dep = parse_date(t["departure_date"])
+        ret = parse_date(t["return_date"]) if t.get("return_date") else None
+        t["_days"] = trip_overlap_days(dep, ret, date(1900, 1, 1), date.today())
+
+    buf = BytesIO()
+    doc = SimpleDocTemplate(
+        buf, pagesize=A4,
+        leftMargin=18 * mm, rightMargin=18 * mm,
+        topMargin=18 * mm, bottomMargin=18 * mm,
+        title="UK Visas — Immigration Report",
+        author="UK Visas Checklist",
+    )
+    styles = getSampleStyleSheet()
+    ink = rl_colors.HexColor("#0F172A")
+    accent = rl_colors.HexColor("#4F46E5")
+    muted = rl_colors.HexColor("#64748B")
+    accent_soft = rl_colors.HexColor("#E0E7FF")
+
+    styles.add(ParagraphStyle(name="H1", parent=styles["Heading1"], textColor=ink, fontSize=20, spaceAfter=6, leading=24))
+    styles.add(ParagraphStyle(name="H2", parent=styles["Heading2"], textColor=accent, fontSize=13, spaceBefore=10, spaceAfter=6, leading=16))
+    styles.add(ParagraphStyle(name="Body", parent=styles["BodyText"], textColor=ink, fontSize=10, leading=14))
+    styles.add(ParagraphStyle(name="Muted", parent=styles["BodyText"], textColor=muted, fontSize=8, leading=12))
+    styles.add(ParagraphStyle(name="Meta", parent=styles["BodyText"], textColor=muted, fontSize=9, leading=13))
+
+    story = []
+    from html import escape as h
+
+    # Header block
+    header_tbl = Table([[
+        Paragraph(f"<font color='#4F46E5'><b>UK Visas Checklist</b></font><br/>"
+                  "<font color='#64748B' size=8>Immigration report</font>",
+                  styles["Body"]),
+        Paragraph(f"<font color='#64748B' size=8>Generated</font><br/>"
+                  f"<b>{_fmt(date.today().isoformat())}</b>",
+                  ParagraphStyle(name="hdrRight", parent=styles["Body"], alignment=TA_LEFT))
+    ]], colWidths=[110 * mm, 60 * mm])
+    header_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    story.append(header_tbl)
+    story.append(Spacer(1, 6 * mm))
+    story.append(Paragraph(h(user.get("name") or user["email"]), styles["H1"]))
+    story.append(Paragraph(h(user["email"]), styles["Meta"]))
+    story.append(Spacer(1, 8 * mm))
+
+    # Current status summary card
+    active = next((v for v in visas if v.get("is_active") and (v.get("person") in ("Me", None))), None)
+    if active:
+        active_name = active.get("visa_name") or active["visa_type"].replace("_", " ").title()
+        s = visa_status(active)
+        status_txt = "Expired" if s["is_expired"] else f"{s['days_remaining']} days remaining"
+        summary_data = [
+            [Paragraph("<b>Current visa</b>", styles["Body"]), Paragraph(h(active_name), styles["Body"])],
+            [Paragraph("<b>Visa expires</b>", styles["Body"]), Paragraph(_fmt(active["expiry_date"]) + f"  ({status_txt})", styles["Body"])],
+            [Paragraph("<b>Started</b>", styles["Body"]), Paragraph(_fmt(active["start_date"]), styles["Body"])],
+        ]
+    else:
+        summary_data = [[Paragraph("<b>Current visa</b>", styles["Body"]), Paragraph("No active visa on record", styles["Body"])]]
+
+    if eligibility.get("ilr_eligible_date"):
+        summary_data.append([Paragraph("<b>ILR eligibility</b>", styles["Body"]),
+                             Paragraph(_fmt(eligibility["ilr_eligible_date"]) +
+                                       f"  ({eligibility.get('ilr_days_remaining', 0)} days)", styles["Body"])])
+    if eligibility.get("citizenship_eligible_date"):
+        summary_data.append([Paragraph("<b>Citizenship eligibility</b>", styles["Body"]),
+                             Paragraph(_fmt(eligibility["citizenship_eligible_date"]) +
+                                       f"  ({eligibility.get('citizenship_days_remaining', 0)} days)", styles["Body"])])
+    summary_data.append([Paragraph("<b>Days abroad (rolling 12mo peak)</b>", styles["Body"]),
+                         Paragraph(f"{absence['max_rolling_12_months_days']} / 180 days", styles["Body"])])
+
+    story.append(Paragraph("Personal Immigration Summary", styles["H2"]))
+    tbl = Table(summary_data, colWidths=[65 * mm, 105 * mm])
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), rl_colors.HexColor("#F8FAFC")),
+        ("BOX", (0, 0), (-1, -1), 0.5, rl_colors.HexColor("#E2E8F0")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.25, rl_colors.HexColor("#E2E8F0")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("PADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(tbl)
+    story.append(Spacer(1, 6 * mm))
+
+    # All Visas
+    if visas:
+        story.append(Paragraph("Visas & Immigration Profiles", styles["H2"]))
+        rows = [["Person", "Visa type", "Start", "Expiry", "Status"]]
+        for v in visas:
+            person = v.get("person") or "Me"
+            vname = v.get("visa_name") or v["visa_type"].replace("_", " ").title()
+            s = visa_status(v)
+            status = "Expired" if s["is_expired"] else ("Active" if v.get("is_active") else "Previous")
+            rows.append([person, vname, _fmt(v["start_date"]), _fmt(v["expiry_date"]), status])
+        vtable = Table(rows, colWidths=[25 * mm, 55 * mm, 30 * mm, 30 * mm, 30 * mm], repeatRows=1)
+        vtable.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), accent),
+            ("TEXTCOLOR", (0, 0), (-1, 0), rl_colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("ALIGN", (0, 0), (-1, -1), "LEFT"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("BOX", (0, 0), (-1, -1), 0.5, rl_colors.HexColor("#E2E8F0")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.25, rl_colors.HexColor("#E2E8F0")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [rl_colors.white, rl_colors.HexColor("#F8FAFC")]),
+            ("PADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.append(vtable)
+        story.append(Spacer(1, 6 * mm))
+
+    # Upcoming Dates
+    upcoming = [e for e in timeline_events if not e["completed"]][:8]
+    if upcoming:
+        story.append(Paragraph("Upcoming Immigration Dates", styles["H2"]))
+        rows = [["Milestone", "Date", "Person"]]
+        for e in upcoming:
+            rows.append([e["title"], _fmt(e["date"]), e.get("person") or "Me"])
+        etable = Table(rows, colWidths=[95 * mm, 45 * mm, 30 * mm], repeatRows=1)
+        etable.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), accent),
+            ("TEXTCOLOR", (0, 0), (-1, 0), rl_colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("BOX", (0, 0), (-1, -1), 0.5, rl_colors.HexColor("#E2E8F0")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.25, rl_colors.HexColor("#E2E8F0")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [rl_colors.white, rl_colors.HexColor("#F8FAFC")]),
+            ("PADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.append(etable)
+        story.append(Spacer(1, 6 * mm))
+
+    # Travel history
+    if trips:
+        story.append(PageBreak())
+        story.append(Paragraph("Travel History", styles["H2"]))
+        totals = [
+            ["Total trips", str(len(trips))],
+            ["Total days outside UK", str(absence["total_days_absent"])],
+            ["Days in last 12 months", str(absence["last_12_months_days"])],
+            ["Peak rolling 12-month window", f"{absence['max_rolling_12_months_days']} days"],
+        ]
+        totals_tbl = Table(totals, colWidths=[65 * mm, 105 * mm])
+        totals_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), rl_colors.HexColor("#F8FAFC")),
+            ("BOX", (0, 0), (-1, -1), 0.5, rl_colors.HexColor("#E2E8F0")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.25, rl_colors.HexColor("#E2E8F0")),
+            ("PADDING", (0, 0), (-1, -1), 5),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ]))
+        story.append(totals_tbl)
+        story.append(Spacer(1, 4 * mm))
+        rows = [["Country", "Departure", "Return", "Days", "Reason"]]
+        for t in trips[:200]:
+            rows.append([
+                t.get("country", ""),
+                _fmt(t.get("departure_date")),
+                _fmt(t.get("return_date")) if t.get("return_date") else "Still away",
+                str(t.get("_days", 0)),
+                (t.get("reason") or "")[:24],
+            ])
+        ttable = Table(rows, colWidths=[45 * mm, 30 * mm, 30 * mm, 20 * mm, 45 * mm], repeatRows=1)
+        ttable.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), accent),
+            ("TEXTCOLOR", (0, 0), (-1, 0), rl_colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("BOX", (0, 0), (-1, -1), 0.5, rl_colors.HexColor("#E2E8F0")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.25, rl_colors.HexColor("#E2E8F0")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [rl_colors.white, rl_colors.HexColor("#F8FAFC")]),
+            ("PADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(ttable)
+
+    # Footer / disclaimer
+    story.append(Spacer(1, 8 * mm))
+    story.append(Paragraph(
+        "This report is generated by <b>UK Visas Checklist</b> for personal record-keeping only. "
+        "It is not legal or immigration advice. All dates are estimates based on the information "
+        "you have provided and current UK immigration guidance at time of generation. "
+        "Please verify against official UK Government guidance at gov.uk and consult a qualified "
+        "immigration adviser before taking any application decisions.",
+        styles["Meta"],
+    ))
+
+    doc.build(story)
+    body = buf.getvalue()
+    buf.close()
+
+    filename = f"uk-visas-immigration-report-{date.today().isoformat()}.pdf"
+    from fastapi.responses import Response
+    return Response(
+        content=body,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
 
 
 # Push notifications

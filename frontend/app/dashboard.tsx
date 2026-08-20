@@ -45,6 +45,7 @@ import { useAuth } from "@/src/context/AuthContext";
 import { colors } from "@/src/lib/theme";
 import { api, AbsenceStats, EligibilityStats, ImmigrationSummary, Reminder, TimelineEvent, Trip, Visa, visaTypeLabel } from "@/src/lib/api";
 import { downloadCsvExport } from "@/src/lib/csvDownload";
+import { downloadPdfReport } from "@/src/lib/pdfDownload";
 import { Card, ChipRow, ProgressBar, StatusPill } from "@/src/components/UI";
 import { LegalFooter } from "@/src/components/LegalFooter";
 import { formatLongDate, formatShortDate } from "@/src/lib/dates";
@@ -943,8 +944,10 @@ function AbsenceTab({
       </Card>
 
       <Card testID="data-exports-card">
-        <Text style={{ fontSize: 18, fontWeight: "800", color: colors.primaryText }}>Data Exports</Text>
-        <Text style={{ color: colors.mutedText, marginTop: 4, marginBottom: 12 }}>Export your travel history as CSV</Text>
+        <Text style={{ fontSize: 18, fontWeight: "800", color: colors.primaryText }}>Export & Backup</Text>
+        <Text style={{ color: colors.mutedText, marginTop: 4, marginBottom: 12 }}>Save your immigration record for your files.</Text>
+        <ExportPdfButton isPremium={!!user?.is_premium} onUpgrade={onUpgrade} />
+        <View style={{ height: 10 }} />
         <ExportCsvButton isPremium={!!user?.is_premium} onUpgrade={onUpgrade} />
       </Card>
 
@@ -1251,6 +1254,64 @@ function DocumentsTab({
     </Card>
   );
 }
+
+function ExportPdfButton({ isPremium, onUpgrade }: { isPremium: boolean; onUpgrade: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  if (!isPremium) {
+    return (
+      <TouchableOpacity
+        onPress={onUpgrade}
+        style={[styles.bigCta, { backgroundColor: colors.accentIndigo }]}
+        testID="export-pdf-button"
+      >
+        <Text style={{ color: "#FFFFFF", fontWeight: "700" }}>🔒 PDF Immigration Report — Premium</Text>
+      </TouchableOpacity>
+    );
+  }
+  const handle = async () => {
+    setBusy(true);
+    setMsg(null);
+    const r = await downloadPdfReport();
+    setBusy(false);
+    if (r.ok) {
+      if (r.method === "saved" && r.location) setMsg(`PDF saved to ${r.location} ✓`);
+      else if (r.method === "shared") setMsg("Choose 'Save to Files' or a folder ✓");
+      else setMsg("PDF downloaded ✓");
+    } else {
+      setMsg(r.error || "Failed");
+    }
+    setTimeout(() => setMsg(null), 5000);
+  };
+  return (
+    <View>
+      <TouchableOpacity
+        onPress={handle}
+        disabled={busy}
+        style={[styles.bigCta, busy && { opacity: 0.7 }]}
+        testID="export-pdf-button"
+      >
+        {busy ? <ActivityIndicator color="#FFFFFF" /> : (
+          <Text style={{ color: "#FFFFFF", fontWeight: "700" }}>📄 Download Immigration Report (PDF)</Text>
+        )}
+      </TouchableOpacity>
+      {msg && (
+        <Text
+          style={{
+            color: msg.includes("✓") ? colors.successGreenDark : colors.dangerRed,
+            textAlign: "center",
+            marginTop: 8,
+            fontWeight: "600",
+          }}
+          testID="export-pdf-status"
+        >
+          {msg}
+        </Text>
+      )}
+    </View>
+  );
+}
+
 
 function ExportCsvButton({ isPremium, onUpgrade }: { isPremium: boolean; onUpgrade: () => void }) {
   const [busy, setBusy] = useState(false);

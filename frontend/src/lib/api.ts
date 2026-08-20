@@ -260,6 +260,12 @@ export const api = {
   contactSupport: (data: { name: string; email: string; message: string; topic?: string }) =>
     request<{ status: string; email_id?: string }>("/support/contact", { method: "POST", body: JSON.stringify(data) }),
 
+  // Preferences
+  getPreferences: () =>
+    request<{ reminder_days_advance: number[]; push_expiry_alerts: boolean; push_ilr_alerts: boolean }>("/preferences"),
+  updatePreferences: (data: { reminder_days_advance?: number[]; push_expiry_alerts?: boolean; push_ilr_alerts?: boolean }) =>
+    request<{ reminder_days_advance: number[]; push_expiry_alerts: boolean; push_ilr_alerts: boolean }>("/preferences", { method: "PATCH", body: JSON.stringify(data) }),
+
   // Visas
   listVisas: () => request<Visa[]>("/visas"),
   createVisa: (data: Partial<Visa>) => request<Visa>("/visas", { method: "POST", body: JSON.stringify(data) }),
