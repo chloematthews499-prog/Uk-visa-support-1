@@ -14,12 +14,16 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { api } from "@/src/lib/api";
 import { useAuth } from "@/src/context/AuthContext";
 
-const FEATURES = [
-  "Detailed year-by-year absence analytics",
-  "Unlimited visas, trips & documents",
-  "CSV exports of travel history",
-  "Priority push reminders",
-  "Cancel anytime",
+const FEATURES: { icon: string; title: string; body: string }[] = [
+  { icon: "👥", title: "Multiple visas & family", body: "Track visas for you, your partner, children — everyone in one account." },
+  { icon: "🗓️", title: "Rolling absence tracker", body: "Automatic 12-month rolling calculations — spot ILR risks before they cost you." },
+  { icon: "✈️", title: "Planned trip checker", body: "See the impact of a future trip on your allowance before you book." },
+  { icon: "🎯", title: "ILR & citizenship milestones", body: "Countdown to indefinite leave and British citizenship for every profile." },
+  { icon: "🔔", title: "Smart immigration alerts", body: "Visa expiry, renewal window and milestone reminders — never miss a date." },
+  { icon: "📊", title: "Advanced dashboard", body: "One glance shows current visa, next milestone, absence status and next action." },
+  { icon: "📄", title: "CSV travel exports", body: "Spreadsheet-friendly UK-formatted CSV of your entire travel history." },
+  { icon: "🛡️", title: "Document organiser", body: "Store passports, BRPs and supporting evidence — organised by person and visa." },
+  { icon: "🇬🇧", title: "Live gov.uk guidance", body: "Rules pulled straight from gov.uk for every visa type — always current." },
 ];
 
 type Plan = "monthly" | "yearly";
@@ -108,17 +112,23 @@ export default function Upgrade() {
               <Sparkles size={20} color="#FFFFFF" />
               <Text style={styles.badgeText}>PREMIUM</Text>
             </View>
-            <Text style={styles.heroTitle}>Unlock your full immigration toolkit</Text>
-            <View style={{ gap: 12, marginTop: 24 }}>
-              {FEATURES.map((f) => (
-                <View key={f} style={styles.featureRow}>
-                  <View style={styles.checkBox}>
-                    <Check size={14} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.featureText}>{f}</Text>
+            <Text style={styles.heroTitle}>Take control of your immigration journey</Text>
+            <Text style={styles.heroSubtitle}>
+              Everything you need to keep track of your visas, travel, deadlines and important immigration milestones — all in one place.
+            </Text>
+          </View>
+
+          <View style={styles.featuresBlock}>
+            <Text style={styles.featuresHeading}>Premium includes</Text>
+            {FEATURES.map((f) => (
+              <View key={f.title} style={styles.featureRowV2}>
+                <Text style={styles.featureIcon}>{f.icon}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.featureTitle}>{f.title}</Text>
+                  <Text style={styles.featureBody}>{f.body}</Text>
                 </View>
-              ))}
-            </View>
+              </View>
+            ))}
           </View>
 
           {pricing && !user?.is_premium && (
@@ -258,8 +268,25 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
   },
   badgeText: { color: "#FFFFFF", fontWeight: "800", letterSpacing: 1 },
-  heroTitle: { color: "#FFFFFF", fontWeight: "900", fontSize: 26, marginTop: 18, letterSpacing: -0.6 },
+  heroTitle: { color: "#FFFFFF", fontWeight: "900", fontSize: 26, marginTop: 18, letterSpacing: -0.6, lineHeight: 32 },
+  heroSubtitle: { color: "#E0E7FF", fontSize: 14, marginTop: 12, lineHeight: 21 },
   featureRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  featuresBlock: { marginTop: 24, backgroundColor: colors.surface, borderRadius: 20, padding: 4 },
+  featuresHeading: { fontSize: 18, fontWeight: "800", color: colors.primaryText, marginTop: 16, marginBottom: 12, marginLeft: 16 },
+  featureRowV2: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  featureIcon: {
+    fontSize: 22,
+    width: 32,
+    textAlign: "center",
+  },
+  featureTitle: { color: colors.primaryText, fontWeight: "800", fontSize: 14 },
+  featureBody: { color: colors.mutedText, fontSize: 13, marginTop: 2, lineHeight: 18 },
   checkBox: {
     width: 24,
     height: 24,

@@ -156,6 +156,9 @@ export interface TimelineEvent {
   date: string;
   icon: string;
   completed: boolean;
+  next_up?: boolean;
+  person?: string | null;
+  description?: string;
 }
 
 export interface Reminder {

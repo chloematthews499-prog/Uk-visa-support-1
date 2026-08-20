@@ -272,7 +272,7 @@ class TestStats:
         assert r.status_code == 200
         events = r.json()["events"]
         types = {e["type"] for e in events}
-        assert "visa_start" in types
+        assert "visa_granted" in types
         assert "visa_expiry" in types
         assert "ilr_eligible" in types
         assert "citizenship_eligible" in types

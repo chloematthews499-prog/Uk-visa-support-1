@@ -1227,21 +1227,52 @@ async def get_timeline(user: dict = Depends(get_current_user)):
     today = date.today()
     events = []
     for v in visas:
+        vname = v.get("visa_name") or v["visa_type"].replace("_", " ").title()
+        person = v.get("person") or "Me"
         events.append({
             "id": f"v-start-{v['id']}",
-            "type": "visa_start",
-            "title": f"{v['visa_type'].replace('_', ' ').title()} visa started",
+            "type": "visa_granted",
+            "title": f"{vname} granted",
             "date": v["start_date"],
+            "person": person,
             "icon": "calendar",
             "completed": parse_date(v["start_date"]) <= today,
+            "description": (
+                f"Your {vname} was granted on this date. Keep your Home Office decision "
+                "letter and BRP/eVisa details safe — you'll need them for future applications."
+            ),
         })
+        # Renewal window opens ~28 days before expiry for most work/family routes
+        try:
+            renewal_date = (parse_date(v["expiry_date"]) - timedelta(days=28)).isoformat()
+            events.append({
+                "id": f"v-renew-{v['id']}",
+                "type": "renewal_window",
+                "title": f"{vname} renewal window opens",
+                "date": renewal_date,
+                "person": person,
+                "icon": "calendar",
+                "completed": parse_date(renewal_date) <= today,
+                "description": (
+                    "You can typically submit an in-country extension application from 28 days "
+                    "before your current visa expires. Prepare your supporting documents and "
+                    "check current fees on gov.uk."
+                ),
+            })
+        except Exception:
+            pass
         events.append({
             "id": f"v-end-{v['id']}",
             "type": "visa_expiry",
-            "title": f"{v['visa_type'].replace('_', ' ').title()} visa expires",
+            "title": f"{vname} expires",
             "date": v["expiry_date"],
+            "person": person,
             "icon": "alert-circle",
             "completed": parse_date(v["expiry_date"]) < today,
+            "description": (
+                "Your visa expires on this date. You must have submitted a renewal, switched "
+                "to ILR, or left the UK by then to remain compliant with immigration rules."
+            ),
         })
     if eligibility.get("ilr_eligible_date"):
         events.append({
@@ -1249,8 +1280,14 @@ async def get_timeline(user: dict = Depends(get_current_user)):
             "type": "ilr_eligible",
             "title": "Eligible to apply for ILR",
             "date": eligibility["ilr_eligible_date"],
+            "person": "Me",
             "icon": "award",
             "completed": parse_date(eligibility["ilr_eligible_date"]) <= today,
+            "description": (
+                "Estimated earliest date you can apply for Indefinite Leave to Remain based "
+                "on your visa route. You'll typically need to pass the Life in the UK Test, "
+                "meet the English language requirement, and evidence continuous residence."
+            ),
         })
     if eligibility.get("citizenship_eligible_date"):
         events.append({
@@ -1258,10 +1295,24 @@ async def get_timeline(user: dict = Depends(get_current_user)):
             "type": "citizenship_eligible",
             "title": "Eligible to apply for citizenship",
             "date": eligibility["citizenship_eligible_date"],
+            "person": "Me",
             "icon": "flag",
             "completed": parse_date(eligibility["citizenship_eligible_date"]) <= today,
+            "description": (
+                "Estimated earliest date you can apply for British citizenship — normally "
+                "one year after ILR (or immediately after ILR if married to a British "
+                "citizen). Check current gov.uk guidance before applying."
+            ),
         })
     events.sort(key=lambda e: e["date"])
+    # Mark the first non-completed event as "next_up"
+    marked_next = False
+    for ev in events:
+        if not ev["completed"] and not marked_next:
+            ev["next_up"] = True
+            marked_next = True
+        else:
+            ev["next_up"] = False
     return {"events": events}
 
 

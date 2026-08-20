@@ -36,6 +36,7 @@ import {
   Settings,
   Sparkles,
   Trash2,
+  TrendingUp,
   UserPlus,
   Users,
 } from "lucide-react-native";
@@ -164,6 +165,31 @@ export default function Dashboard() {
     );
   };
 
+  const onDeleteTrip = (trip: Trip) => {
+    const label = `${trip.country} (${formatShortDate(trip.departure_date)})`;
+    const doDelete = async () => {
+      try {
+        await api.deleteTrip(trip.id);
+        await loadAll();
+      } catch (e) {
+        console.warn("delete trip failed", e);
+      }
+    };
+    if (Platform.OS === "web") {
+      const ok = typeof window !== "undefined" && window.confirm(`Delete trip to ${label}?`);
+      if (ok) doDelete();
+      return;
+    }
+    Alert.alert(
+      "Delete trip?",
+      `Remove trip to ${label} from your travel history?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Delete", style: "destructive", onPress: doDelete },
+      ],
+    );
+  };
+
   const renderVisaCard = ({ item }: { item: Visa }) => <VisaCountdownCard visa={item} />;
 
   return (
@@ -267,7 +293,7 @@ export default function Dashboard() {
               />
             )}
             {tab === "absence" && (
-              <AbsenceTab absence={absence} trips={trips} onAddTrip={handleAddTrip} onUpgrade={() => router.push("/upgrade")} user={user} />
+              <AbsenceTab absence={absence} trips={trips} onAddTrip={handleAddTrip} onUpgrade={() => router.push("/upgrade")} user={user} onDeleteTrip={onDeleteTrip} />
             )}
             {tab === "timeline" && <TimelineTab events={timeline} />}
             {tab === "documents" && <DocumentsTab docs={docs} onAdd={() => router.push("/add-document")} onDelete={async (id) => {
@@ -583,7 +609,7 @@ function EligibilityRow({ icon, label, date, daysRemaining }: { icon: React.Reac
   );
 }
 
-function TripRow({ trip }: { trip: Trip }) {
+function TripRow({ trip, onDelete }: { trip: Trip; onDelete?: (t: Trip) => void }) {
   return (
     <View style={tripStyles.row} testID={`trip-row-${trip.id}`}>
       <View style={tripStyles.iconBox}>
@@ -596,6 +622,16 @@ function TripRow({ trip }: { trip: Trip }) {
         </Text>
       </View>
       <Text style={tripStyles.days}>{trip.days_absent}d</Text>
+      {onDelete && (
+        <TouchableOpacity
+          onPress={() => onDelete(trip)}
+          style={tripStyles.deleteBtn}
+          hitSlop={8}
+          testID={`trip-delete-${trip.id}`}
+        >
+          <Trash2 size={16} color={colors.dangerRed} />
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -841,12 +877,14 @@ function AbsenceTab({
   onAddTrip,
   onUpgrade,
   user,
+  onDeleteTrip,
 }: {
   absence: AbsenceStats | null;
   trips: Trip[];
   onAddTrip: () => void;
   onUpgrade: () => void;
   user: { is_premium: boolean } | null;
+  onDeleteTrip: (trip: Trip) => void;
 }) {
   const router = useRouter();
   if (!absence) {
@@ -934,7 +972,7 @@ function AbsenceTab({
         ) : (
           <View style={{ gap: 12 }}>
             {trips.map((t) => (
-              <TripRow key={t.id} trip={t} />
+              <TripRow key={t.id} trip={t} onDelete={onDeleteTrip} />
             ))}
           </View>
         )}
@@ -981,6 +1019,7 @@ function AbsenceMetric({
 }
 
 function TimelineTab({ events }: { events: TimelineEvent[] }) {
+  const [expanded, setExpanded] = useState<string | null>(null);
   if (events.length === 0) {
     return (
       <Card>
@@ -990,46 +1029,180 @@ function TimelineTab({ events }: { events: TimelineEvent[] }) {
       </Card>
     );
   }
-  return (
-    <Card testID="timeline-card">
-      <Text style={{ fontSize: 18, fontWeight: "800", color: colors.primaryText, marginBottom: 16 }}>
-        Immigration Timeline
-      </Text>
-      <View style={{ gap: 16 }}>
-        {events.map((e, idx) => (
-          <View key={e.id} style={{ flexDirection: "row", gap: 12 }} testID={`timeline-event-${idx}`}>
-            <View style={{ alignItems: "center" }}>
-              <View
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 16,
-                  backgroundColor: e.completed ? colors.successGreen : colors.accentIndigoSoft,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                {e.completed ? <CheckCircle2 size={18} color="#FFFFFF" /> : timelineIcon(e.icon)}
-              </View>
-              {idx < events.length - 1 && <View style={{ width: 2, flex: 1, backgroundColor: colors.borderLight, marginTop: 4 }} />}
+
+  // Split completed / upcoming
+  const completed = events.filter((e) => e.completed);
+  const upcoming = events.filter((e) => !e.completed);
+
+  const renderEvent = (e: TimelineEvent, idx: number, list: TimelineEvent[], showRail: boolean) => {
+    const isLast = idx === list.length - 1;
+    const isExpanded = expanded === e.id;
+    const dotColor = e.completed
+      ? colors.successGreen
+      : e.next_up
+      ? colors.warningAmber
+      : colors.accentIndigo;
+    return (
+      <View key={e.id} testID={`timeline-event-${e.id}`}>
+        <View style={{ flexDirection: "row", gap: 12 }}>
+          <View style={{ alignItems: "center", width: 32 }}>
+            <View
+              style={[
+                tlStyles.dot,
+                { backgroundColor: dotColor },
+                e.next_up && tlStyles.dotPulse,
+              ]}
+            >
+              {e.completed ? (
+                <CheckCircle2 size={16} color="#FFFFFF" />
+              ) : e.next_up ? (
+                <TrendingUp size={14} color="#FFFFFF" />
+              ) : (
+                timelineIcon(e.icon, "#FFFFFF")
+              )}
             </View>
-            <View style={{ flex: 1, paddingBottom: 8 }}>
-              <Text style={{ fontWeight: "700", color: colors.primaryText, fontSize: 15 }}>{e.title}</Text>
-              <Text style={{ color: colors.mutedText, marginTop: 2 }}>{formatLongDate(e.date)}</Text>
+            {!isLast && showRail && (
+              <View
+                style={[
+                  tlStyles.rail,
+                  { backgroundColor: e.completed ? colors.successGreen : colors.borderLight },
+                ]}
+              />
+            )}
+          </View>
+          <TouchableOpacity
+            style={{ flex: 1, paddingBottom: 16 }}
+            onPress={() => setExpanded(isExpanded ? null : e.id)}
+            testID={`timeline-toggle-${e.id}`}
+            activeOpacity={0.7}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              {e.next_up && (
+                <View style={tlStyles.nextChip}>
+                  <Text style={tlStyles.nextChipText}>NEXT UP</Text>
+                </View>
+              )}
+              <Text style={tlStyles.title} numberOfLines={2}>{e.title}</Text>
+            </View>
+            <Text style={tlStyles.date}>
+              {formatLongDate(e.date)}
+              {e.person && e.person !== "Me" ? ` · ${e.person}` : ""}
+            </Text>
+            {isExpanded && e.description && (
+              <Text style={tlStyles.description}>{e.description}</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
+
+  return (
+    <View style={{ gap: 16 }}>
+      <Card testID="timeline-card">
+        <Text style={tlStyles.heading}>Your immigration journey</Text>
+        <Text style={tlStyles.subheading}>Tap any milestone to learn more about it.</Text>
+
+        {upcoming.length > 0 && (
+          <View style={{ marginTop: 16 }}>
+            <Text style={tlStyles.sectionHeading}>Upcoming</Text>
+            <View>
+              {upcoming.map((e, i) => renderEvent(e, i, upcoming, true))}
             </View>
           </View>
-        ))}
-      </View>
-    </Card>
+        )}
+
+        {completed.length > 0 && (
+          <View style={{ marginTop: upcoming.length > 0 ? 8 : 16 }}>
+            <Text style={tlStyles.sectionHeading}>Completed</Text>
+            <View>
+              {completed.map((e, i) => renderEvent(e, i, completed, true))}
+            </View>
+          </View>
+        )}
+
+        <View style={tlStyles.legendRow}>
+          <LegendDot color={colors.warningAmber} label="Next up" />
+          <LegendDot color={colors.accentIndigo} label="Upcoming" />
+          <LegendDot color={colors.successGreen} label="Completed" />
+        </View>
+      </Card>
+    </View>
   );
 }
 
-function timelineIcon(name: string) {
-  if (name === "calendar") return <Calendar size={16} color={colors.accentIndigo} />;
-  if (name === "award") return <Award size={16} color={colors.accentIndigo} />;
-  if (name === "flag") return <Flag size={16} color={colors.accentIndigo} />;
-  return <AlertCircle size={16} color={colors.accentIndigo} />;
+function LegendDot({ color, label }: { color: string; label: string }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color }} />
+      <Text style={{ color: colors.mutedText, fontSize: 11 }}>{label}</Text>
+    </View>
+  );
 }
+
+function timelineIcon(name: string, color: string = colors.accentIndigo) {
+  if (name === "calendar") return <Calendar size={14} color={color} />;
+  if (name === "award") return <Award size={14} color={color} />;
+  if (name === "flag") return <Flag size={14} color={color} />;
+  return <AlertCircle size={14} color={color} />;
+}
+
+const tlStyles = StyleSheet.create({
+  heading: { fontSize: 18, fontWeight: "800", color: colors.primaryText },
+  subheading: { color: colors.mutedText, fontSize: 12, marginTop: 4 },
+  sectionHeading: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: colors.mutedText,
+    letterSpacing: 0.8,
+    textTransform: "uppercase",
+    marginBottom: 12,
+    marginTop: 4,
+  },
+  dot: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dotPulse: {
+    shadowColor: colors.warningAmber,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.4,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  rail: { width: 2, flex: 1, marginTop: 4, minHeight: 24 },
+  title: { fontWeight: "800", color: colors.primaryText, fontSize: 15, flex: 1 },
+  date: { color: colors.mutedText, marginTop: 3, fontSize: 12 },
+  description: {
+    color: colors.mutedText,
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 8,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: colors.inputBg,
+  },
+  nextChip: {
+    backgroundColor: colors.warningAmber,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  nextChipText: { color: "#FFFFFF", fontSize: 10, fontWeight: "800", letterSpacing: 0.5 },
+  legendRow: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 14,
+    marginTop: 16,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderLight,
+    flexWrap: "wrap",
+  },
+});
 
 function DocumentsTab({
   docs,
@@ -1412,6 +1585,15 @@ const tripStyles = StyleSheet.create({
   country: { color: colors.primaryText, fontWeight: "700", fontSize: 15 },
   dateRange: { color: colors.mutedText, fontSize: 13, marginTop: 2 },
   days: { color: colors.accentIndigo, fontWeight: "800", fontSize: 15 },
+  deleteBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.dangerBg,
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: 4,
+  },
 });
 
 const absenceStyles = StyleSheet.create({

@@ -1,0 +1,34 @@
+{
+  "summary": "Verified 3 feature additions on UK Visas Checklist backend. Full pytest suite: 130 passed / 1 skipped / 0 failed (previous baseline 117 passed / 1 skipped + 13 new probes added this iteration + 1 stale assertion fixed).\n\nFeature 1 (Delete trip button - backend contract): DELETE /api/trips/{id} still works and is properly auth-gated. Verified:\n  (a) No token -> 401.\n  (b) Non-existent trip id (valid uuid) -> 404.\n  (c) User B trying to delete User A's trip -> 404 (owner check).\n  (d) Delete own trip -> 200 {status: deleted}, subsequent GET /api/trips no longer includes it, second DELETE of same id -> 404.\n  (e) After delete, GET /api/stats/absence recalculates correctly (15 total days -> 5 total days after removing a 10-day trip).\n\nFeature 2 (Redesigned Upgrade screen - backend contract): GET /api/config still returns full pricing shape used by the upgrade screen:\n  premium_price_amount, premium_price_currency, plans.monthly {amount, interval='month', currency}, plans.yearly {amount, interval='year', currency, savings_amount, savings_percent, equivalent_monthly}. Confirmed with dedicated probe.\n\nFeature 3 (Immigration Timeline enhanced - GET /api/stats/timeline):\n  (a) Fresh user with skilled_worker visa (start=2022-06-01, expiry=2029-06-01) produces exactly 5 event types: visa_granted, renewal_window, visa_expiry, ilr_eligible, citizenship_eligible.\n  (b) Exact dates verified: visa_granted=2022-06-01, renewal_window=2029-05-04 (28 days before 2029-06-01), visa_expiry=2029-06-01, ilr_eligible ~= 2027-05/06 (5 years * 365.25), citizenship_eligible ~= 2028-05/06 (ILR + 1 year).\n  (c) Every event has a non-empty string description (>10 chars) and a non-empty person field.\n  (d) Exactly ONE event has next_up=true — the earliest incomplete event. For today (Jan 2026) with the payload above, that is ilr_eligible (2027-06). All other events have next_up=false explicitly.\n  (e) Events sorted ascending by date.\n  (f) Multi-person visas (Me + Partner) — every visa-scoped event (visa_granted, renewal_window, visa_expiry) carries the correct person label.\n  (g) Edge: no visa -> {events: []} 200 (no error).\n  (h) Edge: global_talent + visa_track='exceptional_promise' -> /api/stats/eligibility.ilr_required_years == 5 (5-year track), ilr_eligible_date ~5 years after start.\n  (i) Edge: fully-expired visa (2015-01-01 to 2020-01-01) -> visa_granted, renewal_window, visa_expiry ALL have completed=true and none are next_up.\n\nStale test fix: test_uk_visas_api.py::TestStats::test_timeline_includes_ilr_and_citizenship asserted on old event type 'visa_start' which was renamed to 'visa_granted' as part of this feature. Updated the assertion — this was the only test-side change required.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_timeline_and_delete_trip.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py L1247: 28-day renewal_window offset is a reasonable default for most work/family routes, but UKVI actually allows 'up to 3 months' (~90 days) before expiry for many Skilled Worker in-country extensions. The description string in this event says '28 days' which is conservative and safe, but consider parameterising by visa_type in a future iteration (Skilled Worker/Health & Care = 3 months, Global Talent = 28 days, spouse/family = varies). Non-blocking.",
+    "server.py L1246-1263: renewal_window event is generated for EVERY visa including graduate/student where in-country extension is not standard. Fine for MVP timeline visualisation, but the description text may mislead a student visa holder. Consider gating by visa_type or softening the copy. Non-blocking.",
+    "server.py L1277-1306: ilr_eligible and citizenship_eligible events are always person='Me' regardless of which person's visas drive the eligibility calc. If the frontend intends to show per-person ILR/citizenship events in a multi-person timeline this needs extending — currently calculate_eligibility_dates() is only called for the caller (defaults to 'Me' in the endpoint). Not a bug for the current MVP scope but worth noting.",
+    "server.py L1614/L1625: FastAPI on_event startup/shutdown decorators still deprecated (already flagged in prior iterations, non-blocking)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_timeline_and_delete_trip.py (new — 13 probes covering timeline enhancements + delete-trip regressions + /api/config shape)",
+    "/app/backend/tests/test_uk_visas_api.py (TestStats::test_timeline_includes_ilr_and_citizenship — updated stale event-type assertion from 'visa_start' to 'visa_granted')"
+  ],
+  "success_rate": {"backend": "100% (130 passed, 1 skipped, 0 failed)", "frontend": "n/a (backend-only review as requested)"},
+  "seed_data_creation": "Per-test fresh users registered with prefix qa+tl+<8-hex>. No teardown fixture — each test uses its own isolated user so there's no cross-test interference. Test users, visas, and trips persist in Mongo after the run but are namespaced by unique email so they don't collide with anything else.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Baseline is now 130 passed / 1 skipped. New probes live in /app/backend/tests/test_timeline_and_delete_trip.py (2 classes + 1 standalone). Timeline probes assume today >= 2024-01 (they were written to work in Jan 2026 and beyond); if you time-travel to before 2027-06 the 'next_up' assertion still holds because ilr_eligible remains the earliest incomplete event. If run after ~2027-06 the earliest incomplete event will become renewal_window (2029-05-04), which will fail the type-specific assertion — update it to just assert next_up count == 1 without pinning the type. All 5 timeline event types: visa_granted, renewal_window, visa_expiry, ilr_eligible, citizenship_eligible.",
+  "rca_of_issue": "No issues to root-cause. All three features work correctly on the backend."
+}
