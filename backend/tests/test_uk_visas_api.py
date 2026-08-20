@@ -288,8 +288,17 @@ class TestStats:
 
 # ---------------- Reminders ----------------
 class TestReminders:
-    def test_reminders_for_expired_and_critical(self, api_client, base_url, auth_headers):
+    def test_reminders_for_expired_and_critical(self, api_client, base_url, auth_headers, registered_user):
         today = date.today()
+        # Multi-visa requires premium (FREE_MAX_VISAS=1). Flip via unsigned webhook.
+        api_client.post(
+            f"{base_url}/api/billing/webhook",
+            json={
+                "id": f"evt_rem_{uuid.uuid4().hex[:8]}",
+                "type": "checkout.session.completed",
+                "data": {"object": {"metadata": {"user_id": registered_user['user']['id']}}},
+            },
+        )
         # expired visa
         r1 = api_client.post(
             f"{base_url}/api/visas",

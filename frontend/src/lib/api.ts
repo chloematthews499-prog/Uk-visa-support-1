@@ -176,6 +176,12 @@ export interface ImmigrationGroup {
 }
 
 export interface ImmigrationSummary {
+  plan?: {
+    is_premium: boolean;
+    max_visas: number | null;
+    visa_count: number;
+    can_add_visa: boolean;
+  };
   status: { key: "on_track" | "warn" | "attention" | "no_visa"; label: string; next_action: string };
   current_visa: null | {
     id: string;
@@ -246,6 +252,10 @@ export const api = {
     request<AuthResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   me: () => request<User>("/auth/me"),
   deleteAccount: () => request<{ status: string }>("/auth/me", { method: "DELETE" }),
+
+  // Support
+  contactSupport: (data: { name: string; email: string; message: string; topic?: string }) =>
+    request<{ status: string; email_id?: string }>("/support/contact", { method: "POST", body: JSON.stringify(data) }),
 
   // Visas
   listVisas: () => request<Visa[]>("/visas"),

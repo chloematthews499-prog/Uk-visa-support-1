@@ -38,6 +38,12 @@ PREMIUM_PRICE_CURRENCY = os.environ.get("PREMIUM_PRICE_CURRENCY", "gbp")
 PREMIUM_PRICE_AMOUNT = PREMIUM_MONTHLY_AMOUNT
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "").rstrip("/")
 
+# Emergent-managed email (Resend) — for support contact form
+EMAIL_BASE_URL = "https://integrations.emergentagent.com"
+EMAIL_KEY = os.environ.get("EMERGENT_EMAIL_KEY", "")
+EMAIL_FROM_NAME = os.environ.get("EMAIL_FROM_NAME", "UK Visas Checklist")
+SUPPORT_INBOX = os.environ.get("SUPPORT_INBOX", "ukvisasupport1@gmail.com")
+
 stripe.api_key = STRIPE_API_KEY
 
 # DB
@@ -52,6 +58,115 @@ _push_client = httpx.AsyncClient(
     headers={"X-Push-Key": EMERGENT_PUSH_KEY},
     timeout=10.0,
 )
+
+# ---------------------------------------------------------------------------
+# Emergent-managed email (Resend) — hard guardrail gate + send helper.
+# ---------------------------------------------------------------------------
+import re as _re
+import ipaddress as _ipaddress
+from html import escape as _html_escape
+from html.parser import HTMLParser as _HTMLParser
+from urllib.parse import urlparse as _urlparse
+
+_SHORTENERS_EMAIL = ("bit.ly", "tinyurl.com", "t.co", "is.gd", "cutt.ly", "goo.gl", "rebrand.ly")
+_CRED_ASK_EMAIL = (
+    "reply with your password", "reply with the code", "send your password", "cvv",
+    "send us your password", "enter your password below", "confirm your card number",
+    "your full card number", "seed phrase", "recovery phrase", "verify your card",
+    "social security number", "confirm your bank details",
+)
+_HOSTISH_EMAIL = _re.compile(r"\b(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})", _re.I)
+
+
+def _email_host_ok(host: str) -> bool:
+    if not host or "xn--" in host:
+        return False
+    try:
+        _ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    return not any(host == s or host.endswith("." + s) for s in _SHORTENERS_EMAIL)
+
+
+def _email_same_site(shown: str, real: str) -> bool:
+    return shown == real or real.endswith("." + shown) or shown.endswith("." + real)
+
+
+class _EmailScan(_HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tags, self.urls, self.anchors = set(), [], []
+        self._href, self._text = None, []
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.add(tag.lower())
+        self.urls += [v for k, v in attrs if k.lower() in ("href", "src") and v]
+        if tag.lower() == "a":
+            self._href = dict((k.lower(), v) for k, v in attrs).get("href")
+            self._text = []
+
+    def handle_data(self, data):
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "a" and self._href is not None:
+            self.anchors.append((self._href, "".join(self._text)))
+            self._href, self._text = None, []
+
+
+def _assert_safe_email(subject: str, html: str) -> None:
+    scan = _EmailScan()
+    scan.feed(html)
+    if scan.tags & {"form", "input", "textarea", "select"}:
+        raise ValueError("No forms or input fields in email (G2)")
+    body = f"{subject}\n{html}".lower()
+    for p in _CRED_ASK_EMAIL:
+        if p in body:
+            raise ValueError(f"Email asks the recipient for credentials: {p!r} (G2)")
+    for url in scan.urls:
+        low = url.strip().lower()
+        if low.startswith(("mailto:", "tel:", "cid:", "#")):
+            continue
+        if not low.startswith("https://"):
+            raise ValueError(f"Email links/assets must be absolute https: {url!r} (G3)")
+        host = _urlparse(low).hostname or ""
+        if not _email_host_ok(host) or _urlparse(low).username is not None:
+            raise ValueError(f"Shortened/numeric-host/credential URL: {url!r} (G3)")
+    for href, text in scan.anchors:
+        real = _urlparse(href.strip().lower()).hostname or ""
+        if not real:
+            continue
+        for m in _HOSTISH_EMAIL.finditer(text):
+            if not _email_same_site(m.group(1).lower(), real):
+                raise ValueError(f"Anchor text {m.group(1)!r} != real link host {real!r} (G3)")
+
+
+async def send_email(*, to: str, subject: str, html: str, reply_to: Optional[str] = None) -> Optional[str]:
+    _assert_safe_email(subject, html)
+    if not EMAIL_KEY:
+        raise HTTPException(500, "Email integration not configured")
+    payload = {"to": [to], "subject": subject, "html": html, "from_name": EMAIL_FROM_NAME}
+    if reply_to:
+        payload["contact_email"] = reply_to
+    try:
+        async with httpx.AsyncClient(timeout=30) as email_client:
+            resp = await email_client.post(
+                f"{EMAIL_BASE_URL}/api/v1/email/send",
+                headers={"X-Email-Key": EMAIL_KEY},
+                json=payload,
+            )
+        resp.raise_for_status()
+        return resp.json().get("id")
+    except httpx.HTTPStatusError as e:
+        logger.error(f"Email send failed: {e.response.status_code} {e.response.text}")
+        raise HTTPException(status_code=502, detail="Failed to send email")
+    except Exception as e:
+        logger.error(f"Email send error: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to send email")
+
+
 
 
 def now_utc() -> datetime:
@@ -216,6 +331,13 @@ class PlannedTripBody(BaseModel):
     country: str
     departure_date: str
     return_date: str
+
+
+class SupportContactBody(BaseModel):
+    name: str
+    email: EmailStr
+    message: str
+    topic: Optional[str] = None
 
 
 class CheckoutSessionResponse(BaseModel):
@@ -722,8 +844,23 @@ async def list_visas(user: dict = Depends(get_current_user)):
     return await cur.to_list(length=100)
 
 
+# Free tier limit: how many visas a non-premium user can create in total.
+FREE_MAX_VISAS = 1
+
+
 @api.post("/visas", response_model=VisaPublic)
 async def create_visa(body: VisaCreate, user: dict = Depends(get_current_user)):
+    # Free tier: only 1 visa total. Premium: unlimited.
+    if not user.get("is_premium"):
+        existing_count = await db.visas.count_documents({"user_id": user["id"]})
+        if existing_count >= FREE_MAX_VISAS:
+            raise HTTPException(
+                status_code=402,
+                detail=(
+                    "Free plan allows one visa. Upgrade to Premium to track multiple visas "
+                    "and family members."
+                ),
+            )
     person = (body.person or "Me").strip() or "Me"
     if body.is_active:
         # Only one active visa per person (allows different people to each have their own active visa)
@@ -921,6 +1058,12 @@ async def immigration_summary(user: dict = Depends(get_current_user)):
             next_action = f"You spent {absence['ilr']['used']} days abroad in a rolling 12-month window"
 
     return {
+        "plan": {
+            "is_premium": bool(user.get("is_premium")),
+            "max_visas": None if user.get("is_premium") else FREE_MAX_VISAS,
+            "visa_count": len(visas),
+            "can_add_visa": bool(user.get("is_premium")) or len(visas) < FREE_MAX_VISAS,
+        },
         "status": {"key": status_key, "label": status_label, "next_action": next_action},
         "current_visa": active_me and {
             "id": active_me["id"],
@@ -999,6 +1142,81 @@ async def simulate_absence(body: PlannedTripBody, user: dict = Depends(get_curre
         "remaining_after_trip": remaining,
         "advisory": "Estimates only. Please verify current UKVI rules at gov.uk before booking travel.",
     }
+
+
+# Simple in-memory rate limit for the public support form.
+_SUPPORT_HITS: dict[str, list[float]] = {}
+_SUPPORT_MAX_PER_HOUR = 3
+
+
+def _support_rate_ok(key: str) -> bool:
+    import time
+    now = time.time()
+    hits = [t for t in _SUPPORT_HITS.get(key, []) if now - t < 3600]
+    if len(hits) >= _SUPPORT_MAX_PER_HOUR:
+        _SUPPORT_HITS[key] = hits
+        return False
+    hits.append(now)
+    _SUPPORT_HITS[key] = hits
+    return True
+
+
+@api.post("/support/contact")
+async def support_contact(body: SupportContactBody, request: Request):
+    """
+    Public support contact form. Sends the user's message to the support inbox.
+    Server-side template only; caller supplies name/email/message strings that
+    are HTML-escaped before rendering. Rate-limited per client IP.
+    """
+    name = body.name.strip()
+    message = body.message.strip()
+    if not name or len(name) > 120:
+        raise HTTPException(400, "Name is required (max 120 chars)")
+    if not message or len(message) < 5:
+        raise HTTPException(400, "Please write a message of at least 5 characters")
+    if len(message) > 5000:
+        raise HTTPException(400, "Message is too long (max 5000 chars)")
+    topic = (body.topic or "General").strip()[:80]
+
+    client_ip = (request.client.host if request.client else "unknown") or "unknown"
+    if not _support_rate_ok(client_ip):
+        raise HTTPException(429, "Too many messages. Please try again later.")
+
+    safe_name = _html_escape(name)
+    safe_email = _html_escape(str(body.email))
+    safe_topic = _html_escape(topic)
+    safe_message_lines = "".join(
+        f"<p style=\"margin:0 0 8px 0\">{_html_escape(line)}</p>" if line.strip() else "<br/>"
+        for line in message.splitlines()
+    ) or f"<p>{_html_escape(message)}</p>"
+
+    subject = f"[UK Visas Support] {topic} — from {name}"
+    html = (
+        '<table role="presentation" width="100%" style="font-family:Arial,sans-serif;color:#0F172A">'
+        '<tr><td style="padding:24px">'
+        '<h2 style="margin:0 0 12px 0;color:#4F46E5">New support message</h2>'
+        f'<p style="margin:0 0 4px 0"><strong>Name:</strong> {safe_name}</p>'
+        f'<p style="margin:0 0 4px 0"><strong>Email:</strong> {safe_email}</p>'
+        f'<p style="margin:0 0 16px 0"><strong>Topic:</strong> {safe_topic}</p>'
+        '<hr style="border:none;border-top:1px solid #E2E8F0;margin:16px 0"/>'
+        f'<div style="line-height:1.55">{safe_message_lines}</div>'
+        '<p style="margin-top:24px;font-size:12px;color:#64748B">'
+        f'Sent via {_html_escape(EMAIL_FROM_NAME)} in-app support form. '
+        'Reply directly to reach the user.'
+        '</p>'
+        '</td></tr></table>'
+    )
+
+    email_id = await send_email(
+        to=SUPPORT_INBOX,
+        subject=subject,
+        html=html,
+        reply_to=str(body.email),
+    )
+    logger.info(f"Support email queued id={email_id} from={body.email}")
+    return {"status": "sent", "email_id": email_id}
+
+
 
 
 @api.get("/stats/timeline")

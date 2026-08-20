@@ -1,0 +1,34 @@
+{
+  "summary": "Verified both bug fixes on UK Visas Checklist backend. Full pytest suite: 117 passed / 1 skipped / 0 failed (previous baseline 104 passed / 1 skipped + 13 new probes added this iteration).\n\nFix 1 (Immigration tab / Free-tier visa limit): POST /api/visas now returns 402 with a detail message mentioning premium/upgrade when a non-premium user already has 1 visa. Confirmed:\n  (a) 1st POST /api/visas succeeds for a fresh non-premium user.\n  (b) 2nd POST returns 402 with body {'detail': 'Free plan allows one visa. Upgrade to Premium to track multiple visas and family members.'}.\n  (c) After flipping is_premium=True directly in Mongo, further POSTs succeed.\n  (d) GET /api/immigration/summary now includes a plan block: {is_premium, max_visas, visa_count, can_add_visa}. Non-premium user with 1 visa -> can_add_visa=false, max_visas=1. Premium user -> can_add_visa=true, max_visas=null.\n  (e) When we revoke premium on a user who already has 2+ visas, GET /api/visas still returns all their visas; only new POSTs are blocked (proves gate is on write, not read).\n\nFix 2 (Support contact endpoint POST /api/support/contact): endpoint is PUBLIC (no auth required), validates input, sends via the Emergent-managed Resend proxy at https://integrations.emergentagent.com/api/v1/email/send. Verified:\n  (a) Valid payload -> 200 with {status: 'sent', email_id: '<real Resend id>'}.\n  (b) Empty/missing name -> 400.\n  (c) Invalid email format -> 422 (Pydantic EmailStr).\n  (d) message length <5 -> 400; >5000 -> 400.\n  (e) Rate limit (3/hour per IP) kicks in during a burst -> at least one 429 seen (proves limiter is wired).\n  (f) Using an in-process FastAPI TestClient with httpx.AsyncClient monkey-patched, I intercepted the outbound payload and confirmed: to=[SUPPORT_INBOX], contact_email=<user's submitted email> (reply-to routing), X-Email-Key=EMERGENT_EMAIL_KEY, from_name=EMAIL_FROM_NAME. HTML body has all user input HTML-escaped: <script> -> &lt;script&gt;, <img src=x> -> &lt;img..., & -> &amp;. No user-controlled tags reach the rendered HTML.\n  (g) Existing regression suite still green (no other endpoint regressed after the free-tier gate was added — two pre-existing multi-visa tests were updated to flip is_premium first, which is the correct product-level behaviour after this change).\n\nEnv vars in /app/backend/.env verified: EMERGENT_EMAIL_KEY, EMAIL_FROM_NAME, SUPPORT_INBOX. Real Resend send succeeded (email_id returned from the proxy).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_free_tier_and_support.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py L1147-1161: support-form rate limiter is a plain module-level dict keyed by request.client.host. In K8s behind Cloudflare/ingress the client IP as observed by FastAPI may not match the true user IP, so this is best-effort. Behind a shared NAT one user can lock out others; behind ingress-rewritten IPs the limit is effectively global. Consider (a) trusting X-Forwarded-For / X-Real-IP, and (b) moving state to Redis or Mongo if the abuse surface grows. Non-blocking for MVP.",
+    "server.py L146-167 send_email: on any non-2xx the caller sees a generic 502 with body 'Failed to send email' — user-form callers therefore can't distinguish between provider outage and a validation reject from Resend. Consider logging the full response body (already done) and also surfacing a shorter code in the response for observability. Non-blocking.",
+    "server.py L1563/L1574: FastAPI on_event startup/shutdown decorators still deprecated (already flagged in previous iterations)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_free_tier_and_support.py (new)",
+    "/app/backend/tests/test_premium_overhaul.py (TestMultiVisaPerPerson::test_me_and_partner_can_each_have_active_visa now calls _make_premium before adding a 2nd visa)",
+    "/app/backend/tests/test_uk_visas_api.py (TestReminders::test_reminders_for_expired_and_critical now flips user to premium via /api/billing/webhook before creating a 2nd visa)"
+  ],
+  "success_rate": {"backend": "100% (117 passed, 1 skipped)", "frontend": "n/a (backend-only review)"},
+  "seed_data_creation": "Per-test fresh users registered with prefix qa_ft_/qa_supp_/qa_probe_. All test-created visas + users are removed by the class-scoped teardown fixture in TestFreeTierVisaLimit. Support tests do not persist data (Resend send is a real network call for one message per suite run, plus in-process TestClient calls that are intercepted).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Baseline is now 117 passed / 1 skipped. The support endpoint has a 3-per-hour per-IP in-memory rate limiter — if you re-run test_free_tier_and_support.py multiple times back-to-back on the same uvicorn process, `test_valid_payload_returns_sent` may return 429 instead of 200 (test tolerates both). To fully reset the bucket, `sudo supervisorctl restart backend` and wait ~5-10s for the pod to come back up through Cloudflare. Multi-visa tests now require premium (FREE_MAX_VISAS=1); flip via unsigned /api/billing/webhook with checkout.session.completed carrying metadata.user_id.",
+  "rca_of_issue": "Both bug fixes verified working. Fix 1 root cause was frontend (undefined onDeleteVisa prop); backend change (FREE_MAX_VISAS gate + plan block on summary) is defensive and correct. Fix 2 root cause was that Support screen relied on `mailto:` which fails in web/Expo Go; the new server-side POST /api/support/contact goes through Emergent's Resend proxy and returns a real email_id."
+}

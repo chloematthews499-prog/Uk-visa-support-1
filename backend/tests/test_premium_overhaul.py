@@ -70,6 +70,7 @@ def db():
 class TestMultiVisaPerPerson:
     def test_me_and_partner_can_each_have_active_visa(self):
         s, user, _ = _fresh_session()
+        _make_premium(s, user["id"])  # multi-visa requires premium (FREE_MAX_VISAS=1)
         today = date.today()
 
         # Me / skilled_worker / active

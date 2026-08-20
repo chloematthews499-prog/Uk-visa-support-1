@@ -4,8 +4,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Dimensions,
   FlatList,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -131,6 +133,37 @@ export default function Dashboard() {
   const handleAddVisa = () => router.push("/add-visa");
   const handleAddTrip = () => router.push("/add-trip");
 
+  const onDeleteVisa = ({ id, label }: { id: string; label: string }) => {
+    if (Platform.OS === "web") {
+      const ok = typeof window !== "undefined" && window.confirm(`Delete "${label}"? This cannot be undone.`);
+      if (!ok) return;
+      api
+        .deleteVisa(id)
+        .then(() => loadAll())
+        .catch((e) => console.warn("delete visa failed", e));
+      return;
+    }
+    Alert.alert(
+      "Delete visa?",
+      `This will remove "${label}" from your account. This cannot be undone.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await api.deleteVisa(id);
+              await loadAll();
+            } catch (e) {
+              console.warn("delete visa failed", e);
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const renderVisaCard = ({ item }: { item: Visa }) => <VisaCountdownCard visa={item} />;
 
   return (
@@ -230,6 +263,7 @@ export default function Dashboard() {
                 user={user}
                 onAddVisa={(person) => router.push({ pathname: "/add-visa", params: { person } })}
                 onUpgrade={() => router.push("/upgrade")}
+                onDeleteVisa={onDeleteVisa}
               />
             )}
             {tab === "absence" && (
@@ -571,11 +605,13 @@ function ImmigrationTab({
   user,
   onAddVisa,
   onUpgrade,
+  onDeleteVisa,
 }: {
   summary: ImmigrationSummary | null;
   user: { is_premium: boolean } | null;
   onAddVisa: (person: string) => void;
   onUpgrade: () => void;
+  onDeleteVisa: (visa: { id: string; label: string }) => void;
 }) {
   const [showAddPersonPicker, setShowAddPersonPicker] = useState(false);
 
@@ -583,10 +619,19 @@ function ImmigrationTab({
     return <ActivityIndicator color={colors.accentIndigo} />;
   }
   const isPremium = !!user?.is_premium;
+  const canAddVisa = summary.plan?.can_add_visa ?? isPremium;
   const statusColor = summary.status.key === "on_track" ? colors.successGreen : summary.status.key === "warn" ? colors.warningAmber : summary.status.key === "attention" ? colors.dangerRed : colors.mutedText;
 
   const totalVisas = summary.groups.reduce((n, g) => n + g.visas.length, 0);
   const extraPeople = summary.groups.filter((g) => g.person !== "Me" && g.visas.length > 0).length;
+
+  const handleAddVisaPress = (person: string) => {
+    if (!canAddVisa) {
+      onUpgrade();
+      return;
+    }
+    onAddVisa(person);
+  };
 
   return (
     <View style={{ gap: 16 }}>
@@ -607,8 +652,14 @@ function ImmigrationTab({
               <Users size={18} color={colors.accentIndigo} />
               <Text style={{ fontSize: 17, fontWeight: "800", color: colors.primaryText }}>{group.person}</Text>
             </View>
-            <TouchableOpacity onPress={() => onAddVisa(group.person)} style={styles.addBtnGhost} testID={`immigration-add-visa-${group.person}`}>
-              <Text style={styles.addBtnGhostText}>+ Add visa</Text>
+            <TouchableOpacity
+              onPress={() => handleAddVisaPress(group.person)}
+              style={[styles.addBtnGhost, !canAddVisa && immStyles.addBtnGhostLocked]}
+              testID={`immigration-add-visa-${group.person}`}
+            >
+              <Text style={[styles.addBtnGhostText, !canAddVisa && { color: colors.mutedText }]}>
+                {canAddVisa ? "+ Add visa" : "🔒 Add visa"}
+              </Text>
             </TouchableOpacity>
           </View>
           {group.visas.length === 0 ? (
@@ -636,6 +687,14 @@ function ImmigrationTab({
                         : `Ended ${formatShortDate(v.expiry_date)}`}
                     </Text>
                   </View>
+                  <TouchableOpacity
+                    onPress={() => onDeleteVisa({ id: v.id, label: v.visa_name || visaTypeLabel(v.visa_type) })}
+                    style={immStyles.deleteBtn}
+                    hitSlop={8}
+                    testID={`immigration-delete-visa-${v.id}`}
+                  >
+                    <Trash2 size={16} color={colors.dangerRed} />
+                  </TouchableOpacity>
                 </View>
               ))}
             </View>
@@ -643,7 +702,7 @@ function ImmigrationTab({
         </Card>
       ))}
 
-      {/* Add family member */}
+      {/* Plan status / add family member */}
       {isPremium ? (
         <Card testID="immigration-add-family-card">
           {!showAddPersonPicker ? (
@@ -719,6 +778,18 @@ const immStyles = StyleSheet.create({
     paddingHorizontal: 12,
     backgroundColor: colors.inputBg,
     borderRadius: 12,
+  },
+  deleteBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.dangerBg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addBtnGhostLocked: {
+    backgroundColor: colors.inputBg,
+    opacity: 0.9,
   },
   stateChip: {
     paddingHorizontal: 8,
