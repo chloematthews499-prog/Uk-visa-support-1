@@ -1939,6 +1939,43 @@ app.add_middleware(
 )
 
 
+async def ensure_tester_account():
+    """Seed a mandatory App Store / Play Store review tester account with Premium access.
+
+    Idempotent: safe to run on every startup. Only sets password / premium flag on the
+    first run so subsequent restarts don't overwrite the reviewer's data.
+    """
+    tester_email = "tester@ukvisas.app"
+    tester_password = "tester22"
+    try:
+        existing = await db.users.find_one({"email": tester_email})
+        if existing:
+            # Ensure premium stays on but don't touch anything else (data preservation).
+            if not existing.get("is_premium"):
+                await db.users.update_one(
+                    {"email": tester_email},
+                    {"$set": {"is_premium": True, "subscription_status": "active"}},
+                )
+                logger.info("Tester account promoted to premium")
+            return
+
+        user_id = str(uuid.uuid4())
+        doc = {
+            "id": user_id,
+            "email": tester_email,
+            "name": "App Store Reviewer",
+            "password_hash": hash_password(tester_password),
+            "is_premium": True,
+            "subscription_status": "active",
+            "stripe_customer_id": None,
+            "created_at": now_utc(),
+        }
+        await db.users.insert_one(doc)
+        logger.info(f"Seeded tester account: {tester_email}")
+    except Exception as e:
+        logger.warning(f"ensure_tester_account failed (non-blocking): {e}")
+
+
 @app.on_event("startup")
 async def startup():
     await db.users.create_index("email", unique=True)
@@ -1947,6 +1984,7 @@ async def startup():
     await db.trips.create_index([("user_id", 1), ("departure_date", -1)])
     await db.documents.create_index([("user_id", 1)])
     await db.devices.create_index([("user_id", 1), ("device_token", 1)], unique=True)
+    await ensure_tester_account()
     logger.info("UK Visas API started")
 
 
