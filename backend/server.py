@@ -356,6 +356,13 @@ class SupportContactBody(BaseModel):
     topic: Optional[str] = None
 
 
+class DeletionRequestBody(BaseModel):
+    email: EmailStr
+    name: Optional[str] = None
+    reason: Optional[str] = None
+    confirm: bool = False
+
+
 class CheckoutSessionResponse(BaseModel):
     checkout_url: str
     session_id: str
@@ -1230,6 +1237,73 @@ async def support_contact(body: SupportContactBody, request: Request):
         reply_to=str(body.email),
     )
     logger.info(f"Support email queued id={email_id} from={body.email}")
+    return {"status": "sent", "email_id": email_id}
+
+
+@api.post("/support/deletion-request")
+async def deletion_request(body: DeletionRequestBody, request: Request):
+    """
+    Public account-deletion request endpoint (no auth required).
+
+    Required by Google Play & Apple App Store account-deletion policies so users
+    can request permanent erasure without needing to log in or reinstall the app.
+    Sends a formatted email to the support inbox; support then executes the
+    deletion within the 30-day window described in the Privacy Policy.
+    """
+    if not body.confirm:
+        raise HTTPException(400, "You must confirm you want to permanently delete your account")
+
+    client_ip = (request.client.host if request.client else "unknown") or "unknown"
+    if not _support_rate_ok(client_ip):
+        raise HTTPException(429, "Too many requests. Please try again later.")
+
+    email_str = str(body.email).strip().lower()
+    safe_email = _html_escape(email_str)
+    safe_name = _html_escape((body.name or "").strip()[:120] or "—")
+    reason = (body.reason or "").strip()[:2000]
+    safe_reason_lines = "".join(
+        f"<p style=\"margin:0 0 8px 0\">{_html_escape(line)}</p>" if line.strip() else "<br/>"
+        for line in reason.splitlines()
+    ) or '<p style="margin:0;color:#64748B">(no reason provided)</p>'
+
+    # Check if the account exists (non-blocking hint for support agent)
+    exists = await db.users.find_one({"email": email_str}, {"_id": 0, "id": 1, "created_at": 1})
+    exists_note = (
+        f'<span style="color:#059669;font-weight:600">✓ Account found</span> (created {exists.get("created_at")})'
+        if exists else
+        '<span style="color:#DC2626;font-weight:600">⚠ No account found with this email</span> — user may have already deleted or mistyped'
+    )
+
+    subject = f"[UK Visas] Account deletion request — {email_str}"
+    html = (
+        '<table role="presentation" width="100%" style="font-family:Arial,sans-serif;color:#0F172A">'
+        '<tr><td style="padding:24px">'
+        '<h2 style="margin:0 0 12px 0;color:#DC2626">Account deletion request</h2>'
+        '<p style="margin:0 0 16px 0;color:#64748B">A user has requested permanent deletion of their UK Visas Checklist account and all associated data.</p>'
+        f'<p style="margin:0 0 4px 0"><strong>Email:</strong> {safe_email}</p>'
+        f'<p style="margin:0 0 4px 0"><strong>Name:</strong> {safe_name}</p>'
+        f'<p style="margin:0 0 16px 0"><strong>Status:</strong> {exists_note}</p>'
+        '<hr style="border:none;border-top:1px solid #E2E8F0;margin:16px 0"/>'
+        '<p style="margin:0 0 6px 0;font-weight:700">Reason (optional):</p>'
+        f'<div style="line-height:1.55">{safe_reason_lines}</div>'
+        '<hr style="border:none;border-top:1px solid #E2E8F0;margin:16px 0"/>'
+        '<p style="margin:0;font-size:13px;color:#475569">'
+        'Please delete this user\'s account, visas, trips, documents, devices and reminders within '
+        '<strong>30 days</strong> per our Privacy Policy. Reply to confirm completion.'
+        '</p>'
+        '<p style="margin-top:20px;font-size:12px;color:#94A3B8">'
+        f'Submitted from IP {_html_escape(client_ip)} via the public /delete-account page.'
+        '</p>'
+        '</td></tr></table>'
+    )
+
+    email_id = await send_email(
+        to=SUPPORT_INBOX,
+        subject=subject,
+        html=html,
+        reply_to=email_str,
+    )
+    logger.info(f"Deletion request queued id={email_id} email={email_str} exists={bool(exists)}")
     return {"status": "sent", "email_id": email_id}
 
 

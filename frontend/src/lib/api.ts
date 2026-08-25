@@ -259,6 +259,8 @@ export const api = {
   // Support
   contactSupport: (data: { name: string; email: string; message: string; topic?: string }) =>
     request<{ status: string; email_id?: string }>("/support/contact", { method: "POST", body: JSON.stringify(data) }),
+  requestDeletion: (data: { email: string; name?: string; reason?: string; confirm: boolean }) =>
+    request<{ status: string; email_id?: string }>("/support/deletion-request", { method: "POST", body: JSON.stringify(data) }),
 
   // Preferences
   getPreferences: () =>
