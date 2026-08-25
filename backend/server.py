@@ -13,6 +13,7 @@ import stripe
 from bs4 import BeautifulSoup
 import html2text
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Header
+from fastapi.responses import HTMLResponse
 from fastapi.security import OAuth2PasswordBearer
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
@@ -1305,6 +1306,24 @@ async def deletion_request(body: DeletionRequestBody, request: Request):
     )
     logger.info(f"Deletion request queued id={email_id} email={email_str} exists={bool(exists)}")
     return {"status": "sent", "email_id": email_id}
+
+
+# ---------------------------------------------------------------------------
+# Public HTML pages (privacy policy + account deletion)
+# Reachable in any browser at /api/pages/privacy and /api/pages/delete-account —
+# required for App Store & Play Store account-deletion compliance.
+# ---------------------------------------------------------------------------
+from public_pages import PRIVACY_HTML, DELETE_ACCOUNT_HTML  # noqa: E402
+
+
+@api.get("/pages/privacy", response_class=HTMLResponse, include_in_schema=False)
+async def public_privacy_page():
+    return HTMLResponse(content=PRIVACY_HTML, status_code=200)
+
+
+@api.get("/pages/delete-account", response_class=HTMLResponse, include_in_schema=False)
+async def public_delete_account_page():
+    return HTMLResponse(content=DELETE_ACCOUNT_HTML, status_code=200)
 
 
 
